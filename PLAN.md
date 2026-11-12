@@ -20,8 +20,8 @@ Turn a Xiaomi Mi 10 (global, `umi`) into what is effectively a **4G MiFi**: a he
 
 This is how commercial hotspots are built: Qualcomm's kernel plus a minimal embedded Linux userspace. No Android init, framework, Java or HALs.
 
-- **Kernel:** the LineageOS SM8250 kernel (4.19, maintained branches up to `lineage-24.0`, `kona` defconfig plus Xiaomi fragments). Stripped to what the hotspot needs.
-- **Userspace:** Buildroot, BusyBox init, read-only squashfs. It is a firmware image, not a distro.
+- **Kernel:** the LineageOS SM8250 kernel (4.19, `kona` defconfig plus Xiaomi fragments). It is the same kernel the phone runs today under LineageOS 23 (Android 16). We pin its exact commit and strip it down to what the hotspot needs.
+- **Userspace:** Buildroot, BusyBox init, read-only squashfs. It is not based on any distro: it is a custom firmware image, in the same family as OpenWrt-style router firmware.
 - **Mainline:** parked (see the end of this file).
 
 ## Hardware (Mi 10 global)
@@ -44,7 +44,9 @@ This is how commercial hotspots are built: Qualcomm's kernel plus a minimal embe
    modem boot helpers ─ tftp ─ qmicli/hotspotd         powerd · dnsmasq · IPv6 relay · dropbear
 ```
 
-**Boot:** the stock XBL/ABL bootloaders are never touched, so fastboot always works. `boot` holds the vendor kernel plus the `umi` DTB. The root filesystem is a read-only squashfs on `userdata`, with a small read-write config partition.
+**Boot:** the stock XBL/ABL bootloaders are never touched, so fastboot always works.
+- **During bring-up (Phases 1–5):** the whole OS lives in the initramfs and is started with `fastboot boot` (it runs from RAM, nothing is flashed). LineageOS stays installed, and a reboot goes back to it.
+- **Final layout (decided in Phase 6):** either the OS stays entirely inside the boot image, MiFi-style, plus a small config partition, or it moves to a squashfs on `userdata`.
 
 ## Power design (MiFi behaviour)
 
@@ -69,16 +71,20 @@ Policy settings:
   - **Stage 2:** replace them with open tools (the Sahara and EFS servers from the Poco F3 reverse-engineering work, plus `tqftpserv`), so no Android code runs at all.
 - `qmicli` (libqmi over QRTR) plus **hotspotd**: connect with the operator's APN, watch the link, reconnect, reset the modem as a last resort.
 - `hostapd` (upstream, nl80211) and the tuned `WCNSS_qcom_cfg.ini`.
-- `dnsmasq`, `nftables`, an IPv6 relay.
+- `dnsmasq`, `nftables` (NAT in `ip`-family tables, because NAT in `inet`-family tables needs a newer kernel than 4.19), an IPv6 relay.
 - **powerd:** autosleep, Wi-Fi off when idle, buttons, charge limit, thermal limits.
 
 ## Phases
 
 ### Phase 0 — Safety and baseline
-- Unlock the bootloader. **Back up every partition**, above all the modem NV partitions (`mdm1m9kefs1-3`, `modemst1/2`, `fsg`, `fsc`, `persist`). If they're lost, the IMEI and calibration are gone for good.
-- Keep the stock `vendor` and `system` images for the Stage 1 helpers, the firmware and the carrier configs. They are proprietary: the repo stores scripts that extract them, never the files.
-- Under stock MIUI, record the operator's APN and the LTE bands in use.
-- **Battery baseline under stock MIUI.** Same SIM, same spot, a full rundown for each profile, recording %/hour:
+**Starting point:** the bootloader is already unlocked, and the phone runs LineageOS 23 (Android 16).
+
+- Confirm that `fastboot boot <img>` works on this bootloader. Every bring-up phase depends on it.
+- **Back up every partition** using LineageOS's rooted debugging (`adb root` + `dd`), above all the modem NV partitions (`mdm1m9kefs1-3`, `modemst1/2`, `fsg`, `fsc`, `persist`). If they're lost, the IMEI and calibration are gone for good.
+- Note the running kernel version (`uname -a`) so we can pin the matching `lineage-23.x` kernel commit.
+- Keep copies of the `vendor`, `system` and firmware images currently on the phone, for the Stage 1 helpers, the firmware and the carrier configs. They are proprietary: the repo stores scripts that extract them, never the files.
+- Record the operator's APN and the LTE bands in use (`*#*#4636#*#*`).
+- **Battery baseline under LineageOS.** It uses the same kernel as our build, so the comparison isolates exactly what dropping Android's userspace gains. Same SIM, same spot, a full rundown for each profile, recording %/hour:
   - **(A)** hotspot on, no clients
   - **(B)** one idle client
   - **(C)** one client with a steady modest load
@@ -132,7 +138,7 @@ Policy settings:
 
 ## Plan B
 
-Debloated, headless LineageOS with the same policies wherever Android allows them. It uses the same kernel, so the battery gap with our build is **unknown until measured**: that is why the baseline exists.
+The LineageOS install already on the phone, debloated and headless, with the same policies wherever Android allows them. It uses the same kernel, so the battery gap with our build is **unknown until measured**: that is why the baseline exists.
 
 ## Parked: mainline track
 
