@@ -1,0 +1,51 @@
+#!/bin/sh
+# Once the modem is up: talk QMI to it over its QMI0 channel with uqmi, set
+# it online, and log what it reports (firmware, SIM, network, signal, the
+# stored APN profile). Run once by mi10-modem.
+
+. /lib/mi10/functions.sh
+
+LINK=${1:-0306_02.01.00}
+NODE=mhi_${LINK}_pipe_14
+DEV=/dev/$NODE
+
+say() { kmsg "modem: $*"; echo "$*"; }
+q() { uqmi -s -t 5000 -d "$DEV" "$@" 2>&1 | tr -d '\n' | cut -c1-300; }
+
+i=0
+until dmesg | grep -q 'mi10: modem: modem is up'; do
+	dmesg | grep -q 'mi10: modem: .*FAILED' && exit 0
+	[ $i -ge 300 ] && { say "probe: modem not up after 5 min"; exit 0; }
+	sleep 1; i=$((i + 1))
+done
+
+i=0
+while [ ! -e "/sys/class/mhi_uci/$NODE" ] && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
+[ -e "/sys/class/mhi_uci/$NODE" ] || { say "probe: no QMI0 channel ($NODE)"; exit 0; }
+[ -c "$DEV" ] || mknod "$DEV" c $(tr ':' ' ' < "/sys/class/mhi_uci/$NODE/dev")
+
+say "qmi versions: $(q --get-versions)"
+say "qmi mode: $(q --get-device-operating-mode)"
+say "qmi sim: $(q --uim-get-sim-state)"
+say "qmi pin: $(q --get-pin-status)"
+# the APN profile the modem kept from Android (credentials left out)
+say "qmi profile 1: $(q --get-profile-settings 3gpp,1 | sed -E 's/"(username|password)":"[^"]*"/"\1":"<hidden>"/g')"
+say "qmi data format: $(q --wda-get-data-format)"
+say "qmi online: $(q --set-device-operating-mode online)"
+
+i=0
+while [ $i -lt 24 ]; do
+	ss=$(q --get-serving-system)
+	echo "$ss" | grep -q '"registered"' && break
+	sleep 5; i=$((i + 1))
+done
+say "qmi serving system: $ss"
+sig=$(q --get-signal-info)
+say "qmi signal: $sig"
+
+# one line for the status screen
+reg=$(jsonfilter -s "$ss" -e '@.registration' 2>/dev/null)
+name=$(jsonfilter -s "$ss" -e '@.plmn_description' 2>/dev/null)
+typ=$(jsonfilter -s "$sig" -e '@.type' 2>/dev/null)
+rsrp=$(jsonfilter -s "$sig" -e '@.rsrp' 2>/dev/null)
+say "network: ${reg:-unknown}${name:+ to $name}${typ:+, $typ}${rsrp:+, RSRP $rsrp dBm}"

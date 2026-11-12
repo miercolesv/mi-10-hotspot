@@ -1,0 +1,91 @@
+#!/bin/sh /etc/rc.common
+# SDX55 modem. The kernel's esoc and MHI drivers do the hardware work;
+# userspace supplies what Android's mdm_helper, ks and tftp_server did:
+#   mi10-mdm   powers the modem up, serves its boot images over Sahara,
+#              confirms the boot, keeps its EFS syncs in RAM
+#   tqftpserv  files the modem asks for over QRTR TFTP (carrier configs):
+#              read-only from the modem partition, its writes go to RAM
+#   modem-probe (once) sets the modem online and logs SIM, network, signal
+# Nothing is written to the phone's storage.
+# Phase 4a: not started at boot; run `/etc/init.d/mi10-modem start`.
+
+START=35
+STOP=5
+USE_PROCD=1
+
+. /lib/mi10/functions.sh
+
+MAP=/var/run/mi10-mdm.map
+EFS_DIR=/var/run/mi10-mdm/efs
+SDX=$FW_MNT/image/sdx55m
+
+# Sahara image id -> file in image/sdx55m/. The ids are the ones the same
+# SDX55M firmware requests on the POCO F3; sbl1.mbn itself is loaded by the
+# kernel's MHI driver. An id missing here is logged when the modem asks.
+IMAGES="6:apps.mbn 8:qdsp6sw.mbn 21:sbl1.mbn 23:aop.mbn 25:tz.mbn 29:acdb.mbn
+	33:hyp.mbn 34:mdmddr.mbn 36:multi_image_qti.mbn 37:multi_image.mbn
+	38:xbl_cfg.elf 40:apdp.mbn 41:devcfg.mbn 42:sec.elf"
+# The modem's NV (IMEI, calibration): the phone's own partitions, opened
+# read-only. The efs*.bin files in sdx55m/ are empty placeholders.
+EFS="16:mdm1m9kefs1 17:mdm1m9kefs2 20:mdm1m9kefs3"
+
+write_map() {
+	[ -d "$SDX" ] || { kmsg "modem: no image/sdx55m on the modem partition"; return 1; }
+	kmsg "modem: firmware: $(cd "$SDX" && ls | tr '\n' ' ')"
+	{
+		for e in $IMAGES; do
+			id=${e%%:*} name=${e#*:}
+			f=$(ls "$SDX" | grep -ixF "$name" | head -n1)
+			if [ -n "$f" ]; then echo "$id $SDX/$f"; else kmsg "modem: $name (image $id) not in sdx55m/"; fi
+		done
+		for e in $EFS; do
+			id=${e%%:*} part=${e#*:}
+			if dev=$(part_dev "$part"); then echo "$id $dev"; else kmsg "modem: partition $part not found"; fi
+		done
+	} > "$MAP"
+}
+
+# A modem crash restarts the modem only, not the whole phone (Android sets
+# the same through persist.vendor.ssr.restart_level).
+restart_related() {
+	for d in /sys/bus/msm_subsys/devices/*; do
+		[ "$(cat "$d/name" 2>/dev/null)" = esoc0 ] || continue
+		echo related > "$d/restart_level" 2>/dev/null &&
+			kmsg "modem: restart level: $(cat "$d/restart_level")"
+	done
+}
+
+start_service() {
+	[ -e /sys/bus/esoc/devices/esoc0 ] || { kmsg "modem: no esoc0 in the kernel"; return 1; }
+	mount_firmware || return 1
+	write_map || return 1
+	restart_related
+	mkdir -p "$EFS_DIR"
+	link=$(cat /sys/bus/esoc/devices/esoc0/esoc_link_info 2>/dev/null)
+
+	# tqftpserv first: the modem fetches files while it starts. Published
+	# twice (service version 1 and 3) because it is not known which one
+	# this modem looks up.
+	for v in 1 3; do
+		procd_open_instance tftp$v
+		procd_set_param command /usr/sbin/tqftpserv -v $v
+		procd_set_param respawn 3600 5 5
+		procd_set_param stdout 1
+		procd_set_param stderr 1
+		procd_close_instance
+	done
+
+	procd_open_instance mdm
+	procd_set_param command /usr/sbin/mi10-mdm -m "$MAP" -e "$EFS_DIR" -l "${link:-0306_02.01.00}"
+	# a failed boot exits; procd retries twice, 30 s apart
+	procd_set_param respawn 3600 30 3
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+
+	procd_open_instance probe
+	procd_set_param command /usr/libexec/mi10/modem-probe "${link:-0306_02.01.00}"
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}

@@ -75,3 +75,7 @@ iw
 
 # --- bring-up helpers
 ip-full
+
+# --- modem (Phase 4): QMI client for the probes; its USB kmod dependencies
+# --- are installed but never loaded (mkinitramfs drops /lib/modules)
+uqmi

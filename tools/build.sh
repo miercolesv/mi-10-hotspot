@@ -27,6 +27,10 @@ TC_SHA256=3daaf41e6d7416183dfaa7ddb35c5c6743c5101200046e3fc26af8a89dab1148
 # Linaro qrtr, last commit that still contains the userspace name service
 QRTR_URL=https://github.com/linux-msm/qrtr.git
 QRTR_COMMIT=6d950d26e50d9ea3607510308fdd653bccc54400
+# Linaro TFTP server over QRTR (the modem fetches its carrier configs with
+# it), patched for kernels without remoteproc (src/tqftpserv/)
+TQFTP_URL=https://github.com/linux-msm/tqftpserv.git
+TQFTP_COMMIT=eb4b9a04ff92d2753ededf32cc3b6ed287f6e29b
 BOOT_PARTITION_BYTES=134217728   # umi boot partition is 128 MiB
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -75,20 +79,29 @@ fetch "$IB_NAME" "$IB_SHA256"
 fetch "$TC_NAME" "$TC_SHA256"
 IB=$WORK/$IB_NAME
 
-step "Building helper programs (qrtr-ns, qrtr-lookup, mi10-screen)"
+step "Building helper programs"
 HELPERS=$WORK/helpers
 mkdir -p "$HELPERS"
 export STAGING_DIR=$WORK/$TC_NAME
 CC=$(echo "$WORK/$TC_NAME"/toolchain-*/bin/aarch64-openwrt-linux-musl-gcc)
 [ -x "$CC" ] || die "cross compiler not found in $WORK/$TC_NAME"
+
+# git_at URL COMMIT DIR: a clean shallow checkout of exactly COMMIT
+git_at() {
+	if [ "$(git -C "$3" rev-parse HEAD 2>/dev/null)" != "$2" ]; then
+		rm -rf "$3"; mkdir -p "$3"
+		git -C "$3" init -q
+		git -C "$3" fetch -q --depth 1 "$1" "$2" || die "cannot fetch $1"
+		git -C "$3" checkout -q FETCH_HEAD
+		[ "$(git -C "$3" rev-parse HEAD)" = "$2" ] || die "$1: unexpected commit"
+	fi
+	git -C "$3" reset -q --hard
+}
+
+QRTR_SRC=$WORK/src/qrtr
 if [ ! -x "$HELPERS/qrtr-ns" ] || [ "$(cat "$HELPERS/qrtr.commit" 2>/dev/null)" != "$QRTR_COMMIT" ]; then
-	src=$WORK/src/qrtr
-	rm -rf "$src"; mkdir -p "$src"
-	git -C "$src" init -q
-	git -C "$src" fetch -q --depth 1 "$QRTR_URL" "$QRTR_COMMIT"
-	git -C "$src" checkout -q FETCH_HEAD
-	[ "$(git -C "$src" rev-parse HEAD)" = "$QRTR_COMMIT" ] || die "qrtr: unexpected commit"
-	(cd "$src" &&
+	git_at "$QRTR_URL" "$QRTR_COMMIT" "$QRTR_SRC"
+	(cd "$QRTR_SRC" &&
 		"$CC" -Os -s -static -Wall -Iinclude -o "$HELPERS/qrtr-ns" \
 			src/addr.c src/hash.c src/map.c src/ns.c src/util.c src/waiter.c \
 			lib/logging.c lib/qmi.c lib/qrtr.c &&
@@ -96,21 +109,42 @@ if [ ! -x "$HELPERS/qrtr-ns" ] || [ "$(cat "$HELPERS/qrtr.commit" 2>/dev/null)" 
 			src/lookup.c lib/logging.c lib/qmi.c lib/qrtr.c) || die "qrtr build failed"
 	echo "$QRTR_COMMIT" > "$HELPERS/qrtr.commit"
 fi
-# our own on-device programs (src/), rebuilt when their sources change
-SCREEN_SRC=$ROOT/src/mi10-screen
-stamp=$(cat "$SCREEN_SRC"/*.c "$SCREEN_SRC"/*.h | sha256sum | cut -c1-16)
-if [ ! -x "$HELPERS/mi10-screen" ] || [ "$(cat "$HELPERS/mi10-screen.stamp" 2>/dev/null)" != "$stamp" ]; then
-	"$CC" -Os -s -static -Wall -Wextra -I"$SCREEN_SRC" -o "$HELPERS/mi10-screen" \
-		"$SCREEN_SRC/mi10-screen.c" || die "mi10-screen build failed"
-	echo "$stamp" > "$HELPERS/mi10-screen.stamp"
+
+stamp="$TQFTP_COMMIT $QRTR_COMMIT $(cat "$ROOT"/src/tqftpserv/*.patch | sha256sum | cut -c1-16)"
+if [ ! -x "$HELPERS/tqftpserv" ] || [ "$(cat "$HELPERS/tqftpserv.stamp" 2>/dev/null)" != "$stamp" ]; then
+	git_at "$QRTR_URL" "$QRTR_COMMIT" "$QRTR_SRC"
+	git_at "$TQFTP_URL" "$TQFTP_COMMIT" "$WORK/src/tqftpserv"
+	for p in "$ROOT"/src/tqftpserv/*.patch; do
+		git -C "$WORK/src/tqftpserv" apply "$p" || die "tqftpserv: $p does not apply"
+	done
+	(cd "$WORK/src/tqftpserv" &&
+		"$CC" -Os -s -static -Wall -Wno-format-truncation -I"$QRTR_SRC/include" \
+			-o "$HELPERS/tqftpserv" translate.c tqftpserv.c \
+			"$QRTR_SRC/lib/qrtr.c" "$QRTR_SRC/lib/logging.c") || die "tqftpserv build failed"
+	echo "$stamp" > "$HELPERS/tqftpserv.stamp"
 fi
-ls -l "$HELPERS"/qrtr-ns "$HELPERS"/qrtr-lookup "$HELPERS"/mi10-screen | awk '{print $5, $NF}'
+
+# our own on-device programs (src/), rebuilt when their sources change
+build_own() {	# build_own NAME [extra flags]
+	local name=$1 dir=$ROOT/src/$1 stamp
+	shift
+	stamp=$(cat "$dir"/*.[ch] | sha256sum | cut -c1-16)
+	[ -x "$HELPERS/$name" ] && [ "$(cat "$HELPERS/$name.stamp" 2>/dev/null)" = "$stamp" ] && return 0
+	"$CC" -Os -s -static -Wall -Wextra -I"$dir" "$@" -o "$HELPERS/$name" "$dir/$name.c" ||
+		die "$name build failed"
+	echo "$stamp" > "$HELPERS/$name.stamp"
+}
+build_own mi10-screen
+build_own mi10-mdm -pthread
+
+HELPER_BINS="qrtr-ns qrtr-lookup tqftpserv mi10-screen mi10-mdm"
+for b in $HELPER_BINS; do ls -l "$HELPERS/$b"; done | awk '{print $5, $NF}'
 
 step "Staging the overlay"
 FILES=$WORK/files
 rm -rf "$FILES"
 cp -a "$ROOT/openwrt/files" "$FILES"
-cp "$HELPERS"/qrtr-ns "$HELPERS"/qrtr-lookup "$HELPERS"/mi10-screen "$FILES/usr/sbin/"
+for b in $HELPER_BINS; do cp "$HELPERS/$b" "$FILES/usr/sbin/"; done
 chmod 0755 "$FILES"/init "$FILES"/etc/init.d/* "$FILES"/usr/sbin/*
 
 # A fixed SSH host key per build directory, so ssh doesn't warn about a
@@ -159,7 +193,7 @@ make -C "$IB" image \
 	PROFILE=generic \
 	PACKAGES="$PKGS" \
 	FILES="$FILES" \
-	DISABLED_SERVICES="mi10-wifi wpad mi10-panel-off" \
+	DISABLED_SERVICES="wpad mi10-panel-off mi10-modem" \
 	EXTRA_IMAGE_NAME=mi10 \
 	BIN_DIR="$BIN"
 ROOTFS=$(find "$BIN" -maxdepth 1 -name '*-generic-rootfs.tar.gz' | head -n1)
@@ -193,6 +227,7 @@ Boot it from RAM (nothing is flashed; a reboot returns to LineageOS):
 
 Then, after ~30 s, the PC gets a new USB network interface:
   ssh root@192.168.77.1
-Wi-Fi (start it with /etc/init.d/mi10-wifi start): SSID '$SSID', password '$PSK'
+Wi-Fi (starts at boot): SSID '$SSID', password '$PSK'
+Modem (start it with /etc/init.d/mi10-modem start)
 See docs/ for what to check and how to get logs if it fails.
 EOF

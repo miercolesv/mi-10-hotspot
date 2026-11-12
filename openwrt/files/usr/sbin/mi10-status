@@ -40,13 +40,22 @@ else
 	echo "@d wifi  off"
 fi
 
-echo "@d lte   not set up yet"
+# LTE modem: the latest milestone mi10-mdm / modem-probe logged
+st=$(dmesg | grep -E 'mi10: modem: (network:|modem is up|.*FAILED|powering)' | tail -n1)
+case "$st" in
+*"network: registered"*) echo "@g lte   ${st#*network: }" ;;
+*network:*) echo "@y lte   ${st#*network: }" ;;
+*FAILED*) echo "@r lte   modem failed (see log)" ;;
+*"modem is up"*) echo "@y lte   modem up, checking the network..." ;;
+*powering*) echo "@y lte   modem starting..." ;;
+*) echo "@d lte   off" ;;
+esac
 echo
 echo "@c log"
 
 # our own boot/service messages plus driver failures, newest last
 dmesg | grep -E ' mi10: |cnss: fatal|Timed-out|Kernel panic' |
-	grep -vE ' mi10: (link|addr|running|NOT running):' |
+	grep -vE ' mi10: (link|addr|running|NOT running):| mi10: modem: (qmi |firmware:)' |
 	sed -E 's/^\[ *([0-9]+)\.[0-9]+\] (mi10: )?/\1s /' |
 	tail -n $((ROWS - 9)) |
 	awk '/FAIL|fatal|failed|Timed-out|panic|ERROR/ { print "@r " $0; next } { print "@w " $0 }'

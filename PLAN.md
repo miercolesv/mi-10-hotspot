@@ -130,23 +130,43 @@ Build details:
 
 **Exit:** reproducible kernel build, with Phase 1 still passing.
 
-### Phase 3 — Wi-Fi access point — **built, waiting for the on-device test** (`docs/phase3.md`)
-- `mi10-wifi`: mount `modem` read-only at `/vendor/firmware_mnt`, set the firmware path to `image/`, generate `wlan_mac.bin` in RAM, `ON > /dev/wlan`, then `hostapd` on `wlan0` bridged into `br-lan` (192.168.78.1).
-- The driver ini is the stock LineageOS `WCNSS_qcom_cfg.ini`. Power options (`gEnableGreenAp`, currently 0) are tuned in Phase 5.
-- **First on-device attempt:**
-  - The firmware loaded and MHI reached mission mode, but the driver timed out with "FW ready".
-  - Cause: the 4.19 kernel has no in-kernel QRTR name service; Android runs `qrtr-ns` in userspace.
-  - Fix: `build.sh` cross-compiles Linaro `qrtr-ns`/`qrtr-lookup` (BSD-3, pinned to the last commit containing `ns.c`) with the OpenWrt toolchain, and `mi10-qrtr-ns` starts it at boot.
-  - Second attempt: QMI to the firmware connected, but it stalled after host capabilities. The stock DT has `cnss-daemon-support`, so the driver declares 2 QMI clients and the firmware waits for Android's `cnss-daemon`. `build.sh` now NOPs that property in our copy of the DTB (verified with `dtc`: one line per variant). `mi10-wifi` also writes `fs_ready=1` (cold boot calibration), as Android's `init.target.rc` does.
-  - Third attempt: **the AP came up** (2.4 GHz, channel 6) and clients associated, but the WPA handshake timed out. `netifd` never created `br-lan` on 4.19, and `hostapd` read EAPOL from a bridge that was down. Fixed by not bridging: `lan` = `wlan0` (192.168.78.1), with DHCP `force=1`. Why `netifd` can't create the bridge is still open; `mi10-diag` now logs it. Phase 4 can route USB↔Wi-Fi instead of bridging.
-  - The same name service is a prerequisite for the modem's QMI services in Phase 4. `tqftpserv` (the open replacement for Android's `tftp_server`) can be built the same way.
-- `qcacld` + firmware + ini, `hostapd`, `br-lan`, `dnsmasq`.
-- Test the uplink by sharing a laptop's internet over USB, so Wi-Fi is proven before the modem.
+### Phase 3 — Wi-Fi access point — **done** (`docs/phase3.md`)
+- **Result on the phone:** clients join `Mi10-Hotspot` (2.4 GHz, channel 6, WPA2), get DHCP on 192.168.78.0/24 and reach LuCI. Wi-Fi starts at boot; the driver load runs in a procd instance (`/usr/libexec/mi10/wifi-up`), so it doesn't hold up the boot.
+- What it took, beyond the stock kernel:
+  - **QRTR name service:** the 4.19 kernel has none; Android runs `qrtr-ns` in userspace. `build.sh` cross-compiles Linaro's `qrtr-ns`/`qrtr-lookup` (BSD-3, pinned to the last commit containing `ns.c`).
+  - **One QMI client, not two:** the stock DT's `cnss-daemon-support` makes the firmware wait for Android's `cnss-daemon`. `build.sh` NOPs that one property in our copy of the DTB (`tools/dtb-drop-prop.py`; `dtc` shows a one-line difference per variant).
+  - **Cold boot calibration:** `fs_ready=1` before `ON > /dev/wlan`, as Android's `init.target.rc` does.
+  - **No bridge:** `netifd` never created `br-lan` on 4.19, and `hostapd` read the WPA handshake from the down bridge. `lan` is `wlan0` itself, with DHCP `force=1`. USB is its own subnet (192.168.77.0/24).
+- Firmware from the `modem` partition, mounted read-only; `wlan_mac.bin` generated in RAM; stock `WCNSS_qcom_cfg.ini` (Green AP etc. tuned in Phase 5).
+- Not done yet: `iperf3` numbers and the Wi-Fi on/off battery measurement (`mi10-powerlog`).
 
-**Exit:** several clients connected, `iperf3` numbers recorded.
+### Phase 4 — LTE modem → proof of concept complete (`docs/phase4.md`)
+Facts from the stock kernel and DT (LineageOS `lineage-23.2` @ `71b13e62f057`, umi DTB):
+- `esoc0` is `qcom,ext-sdx55m`, without `mdm-auto-boot`: the kernel waits for a userspace request engine, then holding `/dev/subsys_esoc0` open powers the modem up.
+- PCIe2 has `qcom,boot-option = 1`: it is not enumerated at boot. Userspace writes `enumerate` once the modem is out of reset (`ESOC_REQ_IMG`).
+- `mhi_qcom` loads `sdx55m/sbl1.mbn` itself (BHI). SBL then requests the rest over Sahara on channel 2 (`/dev/mhi_0306_02.01.00_pipe_2`).
+- Mission-mode channels:
+  - `EFS` (10): the NV sync;
+  - `QMI0` (14);
+  - `IPCR` (20): QRTR, built-in `qrtr-mhi`;
+  - `IP_HW0` (100): `mhi_netdev`, `rmnet_mhi0`, MRU 32 KiB.
+- `rmnet` is built in, for QMAP muxing.
+- On this kernel (`CONFIG_MACH_XIAOMI_SM8250`), a modem boot failure does not panic by default; we also set the shutdown action explicitly.
 
-### Phase 4 — LTE modem → proof of concept complete
-- The SDX55 boot helpers run as a procd service. Then QMI, the operator's APN, LTE only and IMS off. `rmnet` becomes the netifd `wan` interface.
+**4a — boot, built, waiting for the on-device test:**
+- `mi10-mdm` (ours, GPL-2.0) replaces `mdm_helper`/`ks`. It is the esoc request engine and serves the Sahara boot images from a map. It sends `IMG_XFER_DONE`, then `BOOT_DONE` once `MDM2AP_STATUS` is high, and answers `REQ_DEBUG` with no dumps. It keeps the modem's EFS syncs (Sahara memory debug) in RAM.
+- The map comes from the image ids seen on the POCO F3 port of the same modem (`mdm1m9kefs1-3` as images 16, 17 and 20), opened read-only. Tested against a simulated modem (`src/mi10-mdm/test.py`).
+- `tqftpserv` (Linaro, BSD-3, pinned) is patched to fall back to the firmware path on kernels without `remoteproc`. It is published as service version 1 and 3, because which one the modem looks up is unknown.
+- `modem-probe` uses `uqmi` on `QMI0`: versions, SIM, the stored APN profile, data format, then `online`, registration and signal.
+- Subsystem restart level `related`.
+
+**4b — data:**
+1. WDA data format: raw IP, QMAP up and down.
+2. DPM open port, if this modem needs it.
+3. WDS bind the mux data port, then start the network with the operator's APN.
+4. `rmnet_data0` on `rmnet_mhi0` (mux id 1) becomes netifd's `wan`, with masquerading to `lan` and `usb`.
+
+The transport is `uqmi` on `QMI0` if 4a shows QMUX works there, otherwise a small QMI-over-QRTR client.
 
 **Exit:** Wi-Fi clients browse over LTE, starting from a cold boot with no manual steps.
 
@@ -179,7 +199,8 @@ The LineageOS install already on the phone, debloated and headless, with the sam
 ```
 kernel/     defconfig fragments, patches on lineage-23.2 @ 71b13e62f057 (when needed)
 openwrt/    ImageBuilder profile: package list, files/ overlay (UCI defaults, init scripts)
-src/        our on-device programs, cross-compiled by build.sh (mi10-screen: status display)
+src/        our on-device programs, cross-compiled by build.sh (mi10-screen: status display,
+            mi10-mdm: modem boot), and patches to third-party ones (tqftpserv)
 tools/      build, boot image packing, DTB patching, backup and host-side helpers
 firmware/   extraction scripts only (no blobs committed)
 docs/       hardware facts, baseline table, bring-up log, recovery guide

@@ -58,11 +58,35 @@ qrtr-lookup > /tmp/qrtr-lookup.txt 2>&1 & lp=$!
 sleep 3; kill $lp 2>/dev/null
 head -n 40 /tmp/qrtr-lookup.txt
 
-sec "modem (SDX55): esoc / mhi / qrtr"
-ls -d /sys/bus/esoc/devices/* /sys/bus/mhi/devices/* 2>/dev/null
-cat_glob /sys/bus/esoc/devices/*/esoc_name /sys/bus/esoc/devices/*/esoc_link
-ls /dev | grep -iE 'esoc|mhi|subsys|qrtr|ks|sahara|rmnet' 2>/dev/null
-ls /sys/class/net
+sec "modem (SDX55): esoc / pcie / mhi"
+cat_glob /sys/bus/esoc/devices/esoc0/esoc_name /sys/bus/esoc/devices/esoc0/esoc_link /sys/bus/esoc/devices/esoc0/esoc_link_info
+for d in /sys/bus/msm_subsys/devices/*; do
+	[ -e "$d/name" ] || continue
+	echo "subsys $(cat $d/name 2>/dev/null): state=$(cat $d/state 2>/dev/null) restart=$(cat $d/restart_level 2>/dev/null) crashes=$(cat $d/crash_count 2>/dev/null)"
+done
+for d in /sys/bus/pci/devices/*; do
+	[ -e "$d/vendor" ] && echo "pci $(basename $d) $(cat $d/vendor):$(cat $d/device)"
+done
+ls /sys/class/mhi_uci 2>/dev/null | tr '\n' ' '; echo
+ls /sys/bus/mhi/devices 2>/dev/null | grep -v '^1101' | tr '\n' ' '; echo
+ls /sys/class/net | tr '\n' ' '; echo
+for p in mdm1m9kefs1 mdm1m9kefs2 mdm1m9kefs3 mdm1m9kefsc mdmddr; do
+	d=$(for u in /sys/class/block/*/uevent; do grep -qx "PARTNAME=$p" "$u" && basename "$(dirname "$u")"; done | head -n1)
+	[ -n "$d" ] && echo "partition $p: $d, $(( $(cat /sys/class/block/$d/size) / 2 )) KiB"
+done
+if [ -d /vendor/firmware_mnt/image/sdx55m ]; then
+	echo "-- image/sdx55m"
+	ls -l /vendor/firmware_mnt/image/sdx55m | awk 'NR > 1 { print $5, $NF }'
+	echo "-- image/ (top level)"
+	ls /vendor/firmware_mnt/image | tr '\n' ' '; echo
+fi
+[ -f /var/run/mi10-mdm.map ] && { echo "-- image map"; cat /var/run/mi10-mdm.map; }
+[ -d /var/run/mi10-mdm/efs ] && { echo "-- EFS kept in RAM"; ls -l /var/run/mi10-mdm/efs | awk 'NR > 1 { print $5, $NF }'; }
+[ -d /var/lib/tqftpserv ] && { echo "-- tqftpserv writes (RAM)"; find /var/lib/tqftpserv -type f | head -n 30; }
+echo "-- modem service log"
+logread 2>/dev/null | grep -E 'mi10-mdm|tqftpserv|modem-probe|mi10: modem' | grep -v 'owrt:' | tail -n 80
+echo "-- kernel: esoc / mhi / pcie2"
+dmesg | grep -iE 'esoc|mdm|sdx|0306|mhi_qcom|mhi_arch|mhi_bl|sahara|pci-msm.*RC2|pcie.*RC2|subsys.*esoc|sysmon|rmnet_mhi' | grep -v 'mi10: ' | tail -n 80
 
 sec "wifi (QCA6390): cnss2 / qcacld"
 ls /sys/bus/platform/drivers 2>/dev/null | grep -iE 'cnss|icnss|wlan'
