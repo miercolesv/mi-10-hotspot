@@ -138,6 +138,7 @@ Build details:
   - **Cold boot calibration:** `fs_ready=1` before `ON > /dev/wlan`, as Android's `init.target.rc` does.
   - **No bridge:** `netifd` never created `br-lan` on 4.19, and `hostapd` read the WPA handshake from the down bridge. `lan` is `wlan0` itself, with DHCP `force=1`. USB is its own subnet (192.168.77.0/24).
 - Firmware from the `modem` partition, mounted read-only; `wlan_mac.bin` generated in RAM; stock `WCNSS_qcom_cfg.ini` (Green AP etc. tuned in Phase 5).
+- Settings: LuCI **Network → Wireless** (our page, UCI `mi10wifi`; saving restarts hostapd). OpenWrt's own Wireless page needs netifd's wireless stack, which drives mac80211 drivers, not this vendor driver. Changes last until reboot; the build's `WIFI_*` values are the defaults.
 - Not done yet: `iperf3` numbers and the Wi-Fi on/off battery measurement (`mi10-powerlog`).
 
 ### Phase 4 — LTE modem → proof of concept complete (`docs/phase4.md`)
@@ -167,7 +168,7 @@ Facts from the stock kernel and DT (LineageOS `lineage-23.2` @ `71b13e62f057`, u
 
 - **On the phone (third run): registered** on the operator, LTE, SIM ready, PIN disabled. About 45 QMI services on node 3. Profile 1 has an empty APN. WDA answers for endpoint PCIe/4 (raw IP, no aggregation) and rejects requests without an endpoint (error 48). `uqmi` on `QMI0` still gets no answer with DTR raised.
 
-**4b — data, built, waiting for the on-device test:**
+**4b — data — works on the phone:**
 1. WDA data format: raw IP, QMAP up and down.
 2. DPM open port, if this modem needs it.
 3. WDS bind the mux data port, then start the network with the operator's APN.
@@ -190,6 +191,7 @@ Facts from the stock kernel and DT (LineageOS `lineage-23.2` @ `71b13e62f057`, u
   - The APN comes from `MODEM_APN` at build time (`build/modem.conf`), or `uci` on the phone.
   - The modem now starts at boot. Its firmware mount is shared with Wi-Fi under a lock.
 - Tested: `mi10-qmi connect` against the simulated modem (exact request TLVs; settings to the hook; stop, network drop and a refused call). In the VM, netifd loads the protocol, and the hook brings `wan` up with address, route, DNS and MTU.
+- **On the phone (fourth run): mobile data works.** `wan` came up on its own as a 10.x.x.x/29 address (MTU 1410) with an empty APN, and a PC on USB browses over LTE: 3/3 pings to 1.1.1.1 at about 40 ms, DNS resolves. Wi-Fi clients got no address on this boot: netifd's first attempt to set up `wlan0` failed while the driver was still starting, and it never retried, so `lan` stayed down (also seen on one earlier boot). `wifi-up` now brings `lan` up once hostapd runs, if it isn't.
 - **Later:** a 5G option. NAS system selection lets 5G NR in, if a prepaid operator and the coverage allow it. Measure its battery cost against LTE-only in Phase 5.
 
 **Exit:** Wi-Fi clients browse over LTE, starting from a cold boot with no manual steps.

@@ -12,6 +12,9 @@
 #  5. exec hostapd on wlan0; netifd's "lan" gives it 192.168.78.1 and
 #     dnsmasq serves DHCP/DNS there (no bridge, see 90-mi10-defaults)
 #
+# Settings: UCI "mi10wifi" (LuCI: Network -> Wireless), created at boot from
+# the build's /etc/mi10/wifi.conf. mi10-wifi restarts hostapd when it changes.
+#
 # Prerequisites: qrtr-ns (mi10-qrtr-ns), and a device tree without
 # "cnss-daemon-support" (patched by tools/build.sh).
 
@@ -59,10 +62,51 @@ load_driver() {
 	kmsg "wifi: driver loaded, wlan0 present"
 }
 
+# netifd sets wlan0 up as soon as it appears. On some boots that first
+# attempt fails while the driver is still starting (no "[netifd]" vdev
+# attach in dmesg), and netifd never retries: "lan" stays down, wlan0 has
+# no address, and dnsmasq ignores the Wi-Fi clients' DHCP requests. Once
+# hostapd is running, bring "lan" up if it isn't.
+ensure_lan() {
+	i=0
+	while [ $i -lt 30 ]; do
+		sleep 1; i=$((i + 1))
+		hostapd_cli -i wlan0 status 2>/dev/null | grep -q '^state=ENABLED' || continue
+		[ "$(ifstatus lan 2>/dev/null | jsonfilter -e '@.up')" = true ] && return 0
+		errs=$(ifstatus lan 2>/dev/null | jsonfilter -e '@.errors[*].code' | tr '\n' ' ')
+		kmsg "wifi: lan is down${errs:+ (netifd: ${errs% })}; bringing it up"
+		ubus call network.interface.lan up
+		sleep 2; i=$((i + 2))
+	done
+	kmsg "wifi: lan still down after 30 s: Wi-Fi clients get no address"
+}
+
+# 5 GHz: UNII-1 only (36-48: no radar detection needed, allowed indoors
+# across Europe), 80 MHz wide around channel 42
 write_hostapd_conf() {
-	SSID=Mi10-Hotspot PSK= COUNTRY=XX BAND=2g CHANNEL=
-	[ -f /etc/mi10/wifi.conf ] && . /etc/mi10/wifi.conf
-	[ ${#PSK} -ge 8 ] || { kmsg "wifi: PSK in /etc/mi10/wifi.conf missing or shorter than 8"; return 1; }
+	SSID=$(uci -q get mi10wifi.ap.ssid)
+	PSK=$(uci -q get mi10wifi.ap.key)
+	BAND=$(uci -q get mi10wifi.ap.band)
+	COUNTRY=$(uci -q get mi10wifi.ap.country)
+	SSID=$(printf %s "${SSID:-Mi10-Hotspot}" | tr -d '\n\r')
+	PSK=$(printf %s "$PSK" | tr -d '\n\r')
+	case "$COUNTRY" in [A-Z][A-Z]) ;; *) COUNTRY=XX ;; esac
+	if [ "$BAND" = 5g ]; then
+		CHANNEL=$(uci -q get mi10wifi.ap.channel_5g)
+		case "$CHANNEL" in 36|40|44|48) ;; *) CHANNEL=36 ;; esac
+	else
+		BAND=2g
+		CHANNEL=$(uci -q get mi10wifi.ap.channel_2g)
+		case "$CHANNEL" in [1-9]|1[0-3]) ;; *) CHANNEL=6 ;; esac
+	fi
+	[ ${#SSID} -le 32 ] || { kmsg "wifi: network name longer than 32 bytes"; return 1; }
+	if [ ${#PSK} -eq 64 ] && ! printf %s "$PSK" | grep -q '[^0-9A-Fa-f]'; then
+		key="wpa_psk=$PSK"
+	elif [ ${#PSK} -ge 8 ] && [ ${#PSK} -le 63 ]; then
+		key="wpa_passphrase=$PSK"
+	else
+		kmsg "wifi: password missing, or not 8 to 63 characters"; return 1
+	fi
 	{
 		# no bridge=: hostapd then reads the WPA handshake (EAPOL) from
 		# wlan0 itself; netifd gives wlan0 192.168.78.1 (network "lan")
@@ -74,26 +118,26 @@ write_hostapd_conf() {
 		echo "ieee80211d=1"
 		echo "wmm_enabled=1"
 		echo "ieee80211n=1"
+		echo "channel=$CHANNEL"
 		if [ "$BAND" = 5g ]; then
 			echo "hw_mode=a"
-			echo "channel=${CHANNEL:-36}"
-			echo "ht_capab=[HT40+][SHORT-GI-20][SHORT-GI-40]"
+			case "$CHANNEL" in 36|44) ht=HT40+ ;; *) ht=HT40- ;; esac
+			echo "ht_capab=[$ht][SHORT-GI-20][SHORT-GI-40]"
 			echo "ieee80211ac=1"
 			echo "vht_oper_chwidth=1"
-			echo "vht_oper_centr_freq_seg0_idx=$(( ${CHANNEL:-36} + 6 ))"
+			echo "vht_oper_centr_freq_seg0_idx=42"
 		else
 			echo "hw_mode=g"
-			echo "channel=${CHANNEL:-6}"
 			echo "ht_capab=[SHORT-GI-20]"
 		fi
 		echo "auth_algs=1"
 		echo "wpa=2"
 		echo "wpa_key_mgmt=WPA-PSK"
 		echo "rsn_pairwise=CCMP"
-		echo "wpa_passphrase=$PSK"
+		echo "$key"
 	} > "$HOSTAPD_CONF"
 	chmod 600 "$HOSTAPD_CONF"
-	kmsg "wifi: access point '$SSID', band $BAND, country $COUNTRY"
+	kmsg "wifi: access point '$SSID', band $BAND, channel $CHANNEL, country $COUNTRY"
 }
 
 mount_firmware || exit 1
@@ -101,4 +145,5 @@ write_mac_file
 load_driver || exit 1
 write_hostapd_conf || exit 1
 kmsg "wifi: starting hostapd"
+ensure_lan &
 exec /usr/sbin/hostapd -s "$HOSTAPD_CONF"

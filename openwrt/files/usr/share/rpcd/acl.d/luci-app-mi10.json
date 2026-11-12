@@ -1,0 +1,11 @@
+{
+	"luci-app-mi10": {
+		"description": "Grant access to the Mi 10 Wi-Fi access point settings",
+		"read": {
+			"uci": [ "mi10wifi" ]
+		},
+		"write": {
+			"uci": [ "mi10wifi" ]
+		}
+	}
+}

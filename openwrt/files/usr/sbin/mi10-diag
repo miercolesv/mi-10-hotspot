@@ -94,7 +94,9 @@ echo "-- kernel: esoc / mhi / pcie2"
 dmesg | grep -iE 'esoc|mdm|sdx|0306|mhi_qcom|mhi_arch|mhi_bl|sahara|pci-msm.*RC2|pcie.*RC2|subsys.*esoc|sysmon|rmnet_mhi' | grep -v 'mi10: ' | tail -n 80
 
 sec "mobile data (wan, proto mi10lte)"
-ifstatus wan 2>/dev/null | grep -E '"(up|pending|available|l3_device)"|"address"|"errors"|"code"' | tr -d '\t'
+ifstatus wan 2>/dev/null | grep -E '"(up|pending|available|l3_device)"|"address"' | tr -d '\t'
+errs=$(ifstatus wan 2>/dev/null | jsonfilter -e '@.errors[*].code' | tr '\n' ' ')
+[ -n "$errs" ] && echo "errors: $errs"
 ip -d link show wwan0 2>/dev/null | head -n 3
 ip -d link show rmnet_mhi0 2>/dev/null | head -n 2
 ip -4 addr show wwan0 2>/dev/null | grep inet
@@ -116,6 +118,7 @@ cat_glob /sys/module/firmware_class/parameters/path
 grep firmware_mnt /proc/mounts
 ls /sys/class/ieee80211 2>/dev/null
 iw dev 2>/dev/null
+uci -q show mi10wifi | grep -v '\.key='
 pidof hostapd >/dev/null && echo "hostapd running" || echo "hostapd not running"
 [ -S /var/run/hostapd/wlan0 ] && hostapd_cli -i wlan0 status 2>/dev/null | grep -E '^(state|channel|freq|ssid|num_sta|bssid)'
 dmesg | grep -iE 'cnss|wlan_hdd|hdd_|qcacld|wlfw|firmware|bdf|regdb|calibrat' | grep -viE 'debugfs' | tail -n 70
@@ -125,7 +128,9 @@ logread 2>/dev/null | grep -iE 'hostapd|wlan0|br-lan|mi10: wifi|WPA|EAPOL|dnsmas
 sec "netifd interfaces"
 for i in lan usb; do
 	echo "-- $i"
-	ifstatus $i 2>/dev/null | grep -E '"(up|pending|available|l3_device|device|address)"|errors' | tr -d '\t'
+	ifstatus $i 2>/dev/null | grep -E '"(up|pending|available|l3_device|device|address)"' | tr -d '\t'
+	errs=$(ifstatus $i 2>/dev/null | jsonfilter -e '@.errors[*].code' | tr '\n' ' ')
+	[ -n "$errs" ] && echo "errors: $errs"
 done
 logread 2>/dev/null | grep -E 'netifd' | grep -v 'owrt:' | tail -n 25
 

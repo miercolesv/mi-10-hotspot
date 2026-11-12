@@ -17,6 +17,8 @@ Phase 3 is done: phones join `Mi10-Hotspot`, get a `192.168.78.x` address and re
 
 > **Third attempt: registered on the network** (LTE, SIM ready, no PIN). The modem's services all register now (about 45, on node 3). The stored APN profile is empty. The data endpoint (PCIe, interface 4) answers, set to raw IP without aggregation. QMUX on QMI0 stays silent even with DTR, so QRTR is the transport. 4b is below.
 
+> **Fourth attempt: mobile data works.** `wan` came up by itself with an empty APN, and a PC on USB browses over LTE. Wi-Fi clients got no address: on some boots netifd's first try at `wlan0` fails while the driver is still starting, and it doesn't retry, so `lan` stays down. `wifi-up` now brings `lan` up once hostapd is running. Wi-Fi settings are now in LuCI, under **Network → Wireless**.
+
 Phase 4 is split in two:
 - **4a (this round):** boot the modem, put it online, and see what it reports: SIM, network, signal, and the APN it kept from Android.
 - **4b (next round):** the data session (QMI data format, APN, `rmnet`), plus NAT to Wi-Fi and USB.
@@ -69,6 +71,8 @@ After booting, the screen should show:
 2. `data` going from `connecting (APN 'network default')` to `data  10.x.x.x/nn`.
 
 Then browse from a phone on `Mi10-Hotspot`, or from the PC over USB.
+
+**Wi-Fi name and password:** LuCI → **Network → Wireless** (`http://192.168.77.1` over USB, or `http://192.168.78.1` over Wi-Fi). Saving restarts the access point: devices on Wi-Fi drop for a few seconds and reconnect with the new settings. Changes last until the phone reboots; to keep them, build with `WIFI_SSID`, `WIFI_PSK`, `WIFI_BAND` and `WIFI_COUNTRY`.
 
 **APN:** the modem had no APN stored, so the first try uses none. On LTE the network then usually picks its default. If `data` shows `connecting FAILED ... call end reason ...`, take the APN from LineageOS: **Settings → Network & internet → SIMs → Access Point Names**, the selected entry. Then try it on the phone (RAM only, gone after a reboot):
 

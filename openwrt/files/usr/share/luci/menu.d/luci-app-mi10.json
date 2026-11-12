@@ -1,0 +1,14 @@
+{
+	"admin/network/mi10-wifi": {
+		"title": "Wireless",
+		"order": 15,
+		"action": {
+			"type": "view",
+			"path": "mi10/wifi"
+		},
+		"depends": {
+			"acl": [ "luci-app-mi10" ],
+			"uci": { "mi10wifi": true }
+		}
+	}
+}
