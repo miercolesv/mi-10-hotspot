@@ -1,0 +1,18 @@
+#!/bin/sh
+# Run by mi10-qmi connect once the session is up: hand the address, route
+# and DNS to netifd for INTERFACE on DEV. Environment from mi10-qmi:
+# IP, PREFIX, MASK, GW, DNS1, DNS2, MTU.
+
+. /lib/functions.sh
+. /lib/netifd/netifd-proto.sh
+
+INTERFACE=$1 DEV=$2
+
+ip link set "$DEV" mtu "${MTU:-1500}"
+proto_init_update "$DEV" 1
+proto_add_ipv4_address "$IP" "$PREFIX"
+proto_add_ipv4_route "0.0.0.0" 0	# a point-to-point link: no gateway needed
+for d in $DNS1 $DNS2; do
+	proto_add_dns_server "$d"
+done
+proto_send_update "$INTERFACE"

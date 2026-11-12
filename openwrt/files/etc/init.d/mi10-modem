@@ -6,8 +6,8 @@
 #   tqftpserv  files the modem asks for over QRTR TFTP (carrier configs):
 #              read-only from the modem partition, its writes go to RAM
 #   modem-probe (once) sets the modem online and logs SIM, network, signal
-# Nothing is written to the phone's storage.
-# Phase 4a: not started at boot; run `/etc/init.d/mi10-modem start`.
+# Nothing is written to the phone's storage. Starts at boot; the data
+# session itself is netifd's "wan" (proto mi10lte), which waits for it.
 
 START=35
 STOP=5

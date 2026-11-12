@@ -15,6 +15,9 @@
 #   WIFI_SSID, WIFI_PSK, WIFI_COUNTRY, WIFI_BAND (2g|5g)
 #                     access point settings; stored in $WORK/wifi.conf on
 #                     the first build (with a random PSK) and reused after
+#   MODEM_APN, MODEM_USER, MODEM_PASS, MODEM_AUTH (pap|chap|both)
+#                     mobile data settings; stored in $WORK/modem.conf.
+#                     An empty APN uses the network's default.
 set -euo pipefail
 
 OWRT_VER=25.12.6
@@ -178,6 +181,20 @@ cp "$WIFI_CONF" "$FILES/etc/mi10/wifi.conf"
 chmod 600 "$FILES/etc/mi10/wifi.conf"
 echo "Wi-Fi: SSID '$SSID', band $BAND, country $COUNTRY (password in $WIFI_CONF)"
 
+# Mobile data settings, kept like the Wi-Fi ones ($WORK/modem.conf).
+MODEM_CONF=$WORK/modem.conf
+APN= USERNAME= PASSWORD= AUTH=	# not from the PC's environment
+if [ -f "$MODEM_CONF" ]; then . "$MODEM_CONF"; fi
+APN=${MODEM_APN-${APN:-}}
+USERNAME=${MODEM_USER-${USERNAME:-}}
+PASSWORD=${MODEM_PASS-${PASSWORD:-}}
+AUTH=${MODEM_AUTH-${AUTH:-}}
+printf "APN='%s'\nUSERNAME='%s'\nPASSWORD='%s'\nAUTH='%s'\n" "$APN" "$USERNAME" "$PASSWORD" "$AUTH" > "$MODEM_CONF"
+chmod 600 "$MODEM_CONF"
+cp "$MODEM_CONF" "$FILES/etc/mi10/modem.conf"
+chmod 600 "$FILES/etc/mi10/modem.conf"
+echo "Mobile data: APN '${APN:-<network default>}'${USERNAME:+, user $USERNAME}"
+
 keys=()
 if [ "${SSH_PUBKEYS:-}" != none ]; then
 	if [ -n "${SSH_PUBKEYS:-}" ]; then keys=($SSH_PUBKEYS); else keys=(~/.ssh/*.pub); fi
@@ -199,7 +216,7 @@ make -C "$IB" image \
 	PROFILE=generic \
 	PACKAGES="$PKGS" \
 	FILES="$FILES" \
-	DISABLED_SERVICES="wpad mi10-panel-off mi10-modem" \
+	DISABLED_SERVICES="wpad mi10-panel-off" \
 	EXTRA_IMAGE_NAME=mi10 \
 	BIN_DIR="$BIN"
 ROOTFS=$(find "$BIN" -maxdepth 1 -name '*-generic-rootfs.tar.gz' | head -n1)
@@ -234,6 +251,6 @@ Boot it from RAM (nothing is flashed; a reboot returns to LineageOS):
 Then, after ~30 s, the PC gets a new USB network interface:
   ssh root@192.168.77.1
 Wi-Fi (starts at boot): SSID '$SSID', password '$PSK'
-Modem (start it with /etc/init.d/mi10-modem start)
+Mobile data (modem starts at boot): APN '${APN:-<network default>}' (MODEM_APN=... to change)
 See docs/ for what to check and how to get logs if it fails.
 EOF

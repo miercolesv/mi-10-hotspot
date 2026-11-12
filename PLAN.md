@@ -165,13 +165,32 @@ Facts from the stock kernel and DT (LineageOS `lineage-23.2` @ `71b13e62f057`, u
 - `uqmi` on `QMI0` (QMUX) got no answer. `modem-probe` now uses `mi10-qmi` (ours, GPL-2.0): QMI over QRTR, one socket per client, as Android does. It covers lookup, info (revision, mode, SIM, serving system, signal, APN of profile 1, WDA data format), `online`, a one-line network status, raw requests, and DTR. It is tested against a simulated name service and modem (`src/mi10-qmi/test.py`). The probe also retries `QMI0` with DTR raised.
 - Subsystem restart level `related`.
 
-**4b — data:**
+- **On the phone (third run): registered** on the operator, LTE, SIM ready, PIN disabled. About 45 QMI services on node 3. Profile 1 has an empty APN. WDA answers for endpoint PCIe/4 (raw IP, no aggregation) and rejects requests without an endpoint (error 48). `uqmi` on `QMI0` still gets no answer with DTR raised.
+
+**4b — data, built, waiting for the on-device test:**
 1. WDA data format: raw IP, QMAP up and down.
 2. DPM open port, if this modem needs it.
 3. WDS bind the mux data port, then start the network with the operator's APN.
 4. `rmnet_data0` on `rmnet_mhi0` (mux id 1) becomes netifd's `wan`, with masquerading to `lan` and `usb`.
 
-The transport is QRTR via `mi10-qmi`. Over QRTR the session lives as long as the client socket, so 4b adds a `data-up` mode that holds it, plus a netifd protocol handler.
+- **How it's built:**
+  - `mi10-qmi connect` (QRTR) does:
+    1. DMS online;
+    2. DPM open port (PCIe/4, IP_HW0 channels 101/100);
+    3. WDA set data format: raw IP, QMAP up and down, DL 32 datagrams / 31 KiB, endpoint PCIe/4;
+    4. WDS bind mux data port (PCIe/4, mux 1);
+    5. WDS start network (APN optional, IPv4);
+    6. get current settings;
+    7. run the hook, then hold the socket.
+
+    It exits on the "disconnected" indication or when the WDS server goes away. On SIGTERM it stops the network first. No periodic wake-ups.
+  - On this kernel, `mhi_netdev` passes raw IP through and labels everything else QMAP. `rmnet` defaults to no deaggregation, so `wwan0` is created with `ingress-deaggregation on`.
+  - netifd: proto `mi10lte` (`/lib/netifd/proto/mi10lte.sh`). `lte-connect` waits for the modem, makes the link and retries with backoff. `lte-up` hands the address, route and DNS to netifd.
+  - The kernel has NAT, MASQUERADE, conntrack and TCPMSS built in, so OpenWrt's default `wan` zone does the NAT.
+  - The APN comes from `MODEM_APN` at build time (`build/modem.conf`), or `uci` on the phone.
+  - The modem now starts at boot. Its firmware mount is shared with Wi-Fi under a lock.
+- Tested: `mi10-qmi connect` against the simulated modem (exact request TLVs; settings to the hook; stop, network drop and a refused call). In the VM, netifd loads the protocol, and the hook brings `wan` up with address, route, DNS and MTU.
+- **Later:** a 5G option. NAS system selection lets 5G NR in, if a prepaid operator and the coverage allow it. Measure its battery cost against LTE-only in Phase 5.
 
 **Exit:** Wi-Fi clients browse over LTE, starting from a cold boot with no manual steps.
 

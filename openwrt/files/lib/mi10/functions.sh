@@ -28,7 +28,7 @@ part_dev() {
 # Mount the phone's "modem" partition (Android's firmware_mnt) READ-ONLY.
 # It holds the Wi-Fi firmware (image/qca6390/) and the SDX55's (image/sdx55m/).
 # The kernel firmware loader is pointed at image/.
-mount_firmware() {
+_mount_firmware() {
 	if ! grep -q " $FW_MNT " /proc/mounts; then
 		dev=$(part_dev modem) || { kmsg "firmware: no 'modem' partition found"; return 1; }
 		mkdir -p "$FW_MNT"
@@ -37,4 +37,17 @@ mount_firmware() {
 		kmsg "firmware: modem partition $dev mounted read-only at $FW_MNT"
 	fi
 	echo -n "$FW_MNT/image" > /sys/module/firmware_class/parameters/path
+}
+
+# Wi-Fi and the modem start together at boot: one mounts, the other waits.
+mount_firmware() {
+	local i=0 rc
+
+	mkdir -p /var/lock
+	until mkdir /var/lock/mi10-firmware 2>/dev/null || [ $i -ge 20 ]; do
+		sleep 1; i=$((i + 1))
+	done
+	_mount_firmware; rc=$?
+	rmdir /var/lock/mi10-firmware 2>/dev/null
+	return $rc
 }

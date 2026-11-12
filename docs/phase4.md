@@ -15,6 +15,8 @@ Phase 3 is done: phones join `Mi10-Hotspot`, get a `192.168.78.x` address and re
 > - `uqmi` got no answer on the QMI0 channel either. Android talks QMI over QRTR, so the probe now uses `mi10-qmi` (`src/mi10-qmi/`), a small QMI-over-QRTR tool. It also tries QMI0 once more with DTR raised.
 > - "network: unknown" on the screen was the probe giving up after every request had failed.
 
+> **Third attempt: registered on the network** (LTE, SIM ready, no PIN). The modem's services all register now (about 45, on node 3). The stored APN profile is empty. The data endpoint (PCIe, interface 4) answers, set to raw IP without aggregation. QMUX on QMI0 stays silent even with DTR, so QRTR is the transport. 4b is below.
+
 Phase 4 is split in two:
 - **4a (this round):** boot the modem, put it online, and see what it reports: SIM, network, signal, and the APN it kept from Android.
 - **4b (next round):** the data session (QMI data format, APN, `rmnet`), plus NAT to Wi-Fi and USB.
@@ -54,30 +56,41 @@ fastboot boot build/out/mi10-openwrt-boot.img
 
 Check that Wi-Fi came up by itself: `Mi10-Hotspot` should appear about 30 s after the screen does.
 
-## 2. Start the modem
+## 2. Mobile data
+
+The modem now starts at boot, and mobile data is the router's `wan` interface:
+- `mi10-qmi connect` sets the modem's data channel to QMAP, binds it to mux 1, starts the session and holds it.
+- An `rmnet` link, `wwan0`, carries the traffic.
+- netifd gets the address, route and DNS. The default firewall masquerades `lan` (Wi-Fi) and `usb` out of `wan`.
+- If the session drops, it reconnects, waiting longer between tries, up to 2 minutes.
+
+After booting, the screen should show:
+1. `lte` going from `modem starting...` to `registered, lte, the operator, ...` (about a minute);
+2. `data` going from `connecting (APN 'network default')` to `data  10.x.x.x/nn`.
+
+Then browse from a phone on `Mi10-Hotspot`, or from the PC over USB.
+
+**APN:** the modem had no APN stored, so the first try uses none. On LTE the network then usually picks its default. If `data` shows `connecting FAILED ... call end reason ...`, take the APN from LineageOS: **Settings → Network & internet → SIMs → Access Point Names**, the selected entry. Then try it on the phone (RAM only, gone after a reboot):
 
 ```bash
-ssh root@192.168.77.1 /etc/init.d/mi10-modem start
+ssh root@192.168.77.1 "uci set network.wan.apn='APN-HERE'; uci commit network; ifup wan"
 ```
 
-The main firmware image is 84 MB, so give it **about 2 minutes**. The `lte` line on the screen should go:
-1. `modem starting...`
-2. `modem up, checking the network...`
-3. `registered to ...`, with the signal.
+To keep it, build with it. It's saved in `build/modem.conf` for later builds:
 
-Then collect the report:
+```bash
+MODEM_APN='APN-HERE' tools/build.sh ~/Downloads/mi10-backup/boot.img
+```
+
+If it needs a username and password, add `MODEM_USER=... MODEM_PASS=...`.
+
+Either way, send the report:
 
 ```bash
 ssh root@192.168.77.1 mi10-diag > mi10-diag.txt
 ```
 
-Send `mi10-diag.txt` back either way. Its modem section has:
-- the firmware file list and the image map;
-- each image as it loaded, and the kernel's esoc and MHI messages;
-- the QMI answers: firmware version, SIM state, registration, signal, and the stored APN profile;
-- the QMI services the modem registered (`qrtr-lookup`).
-
-Wi-Fi clients still have no internet after this round. That's step 4b.
+Its "mobile data" section has `wan`'s state, the session log (including why a call was refused), routes, DNS and NAT. When connected, it also has a 3-packet ping to 1.1.1.1 and a DNS lookup.
 
 **If the phone reboots or freezes:** hold Power for about 15 s if needed; it comes back in LineageOS. Before rebooting again, collect the kernel log kept from the failed boot, as in Phase 1:
 

@@ -5,6 +5,8 @@
  *   SHIM_SERVERS="service:node:port,..."  what a lookup returns
  *   SHIM_REPLIES=FILE  lines "service msg TLV-HEX": the reply to a request;
  *                      a request without a line gets no reply
+ *   SHIM_AFTER="service msg indication-msg TLV-HEX"  after replying to that
+ *                      request, also send this indication
  * Each request is also logged to stderr as "shim: req SVC MSG TLV-HEX".
  */
 #define _GNU_SOURCE
@@ -117,6 +119,27 @@ ssize_t sendto(int fd, const void *b, size_t len, int flags, const struct sockad
 			r[5] = n;
 			r[6] = n >> 8;
 			push(r, 7 + n, to->sq_node, to->sq_port);
+			if (getenv("SHIM_AFTER")) {
+				unsigned int as, am, im;
+				uint8_t ind[1024] = { 4, 0, 0 };
+				size_t k = 0;
+
+				hex[0] = 0;
+				if (sscanf(getenv("SHIM_AFTER"), "%u %i %i %1000s", &as, &am, &im, hex) >= 3 &&
+				    as == svc && (unsigned int)am == msg) {
+					for (char *h = hex; h[0] && h[1]; h += 2) {
+						unsigned int x;
+
+						sscanf(h, "%2x", &x);
+						ind[7 + k++] = x;
+					}
+					ind[3] = im;
+					ind[4] = im >> 8;
+					ind[5] = k;
+					ind[6] = k >> 8;
+					push(ind, 7 + k, to->sq_node, to->sq_port);
+				}
+			}
 			break;
 		}
 		if (f)

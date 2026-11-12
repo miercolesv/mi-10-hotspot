@@ -93,6 +93,22 @@ fi
 echo "-- kernel: esoc / mhi / pcie2"
 dmesg | grep -iE 'esoc|mdm|sdx|0306|mhi_qcom|mhi_arch|mhi_bl|sahara|pci-msm.*RC2|pcie.*RC2|subsys.*esoc|sysmon|rmnet_mhi' | grep -v 'mi10: ' | tail -n 80
 
+sec "mobile data (wan, proto mi10lte)"
+ifstatus wan 2>/dev/null | grep -E '"(up|pending|available|l3_device)"|"address"|"errors"|"code"' | tr -d '\t'
+ip -d link show wwan0 2>/dev/null | head -n 3
+ip -d link show rmnet_mhi0 2>/dev/null | head -n 2
+ip -4 addr show wwan0 2>/dev/null | grep inet
+ip -4 route
+cat /tmp/resolv.conf.d/resolv.conf.auto 2>/dev/null
+iptables -t nat -S 2>/dev/null | grep -iE 'masq|wan' | head -n 6
+echo "-- session log"
+logread 2>/dev/null | grep -E 'mi10-lte|lte-connect|netifd.*wan' | grep -v 'owrt:' | tail -n 30
+if ip -4 addr show wwan0 2>/dev/null | grep -q inet; then
+	echo "-- reachability"
+	ping -c 3 -W 3 -I wwan0 1.1.1.1 2>&1 | tail -n 2
+	nslookup openwrt.org 127.0.0.1 2>&1 | grep -A1 -i '^name' | head -n 2
+fi
+
 sec "wifi (QCA6390): cnss2 / qcacld"
 ls /sys/bus/platform/drivers 2>/dev/null | grep -iE 'cnss|icnss|wlan'
 ls -l /dev/wlan 2>/dev/null

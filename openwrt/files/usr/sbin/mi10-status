@@ -51,6 +51,20 @@ case "$st" in
 *powering*) echo "@y lte   modem starting..." ;;
 *) echo "@d lte   off" ;;
 esac
+
+# mobile data session (mi10-qmi connect)
+dl=$(dmesg | grep 'mi10: modem: data:' | tail -n1)
+dl=$(echo "${dl#*data: }" | cut -c1-$((${COLS:-40} - 6)))
+ip4=$(ip -4 -o addr show wwan0 2>/dev/null | awk '{ print $4; exit }')
+if [ -n "$ip4" ]; then
+	echo "@g data  $ip4"
+else
+	case "$dl" in
+	"") echo "@d data  off" ;;
+	*FAILED*|*"disconnected by"*|*"went away"*) echo "@r data  $dl" ;;
+	*) echo "@y data  $dl" ;;
+	esac
+fi
 echo
 echo "@c log"
 
@@ -59,5 +73,5 @@ dmesg | grep -E ' mi10: |cnss: fatal|Timed-out|Kernel panic' |
 	grep -vE ' mi10: (link|addr|running|NOT running):| mi10: modem: (qmi |qmux |firmware:)' |
 	sed -E 's/^\[ *([0-9]+)\.[0-9]+\] (mi10: )?/\1s /' |
 	cut -c1-"${COLS:-40}" |	# one screen row each, so the newest stay visible
-	tail -n $((ROWS - 9)) |
+	tail -n $((ROWS - 10)) |
 	awk '/FAIL|fatal|failed|Timed-out|panic|ERROR/ { print "@r " $0; next } { print "@w " $0 }'

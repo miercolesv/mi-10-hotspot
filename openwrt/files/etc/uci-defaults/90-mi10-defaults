@@ -6,7 +6,9 @@
 #      hostapd's "bridge=" the WPA handshake replies were read from the
 #      (down) bridge and lost. The interface comes up when mi10-wifi
 #      creates wlan0. USB and Wi-Fi are separate subnets.
-# There is no WAN yet.
+# wan  (wwan0): mobile data over the SDX55 (proto mi10lte), NAT to lan and
+#      usb by the default firewall. APN etc. from /etc/mi10/modem.conf
+#      (written by tools/build.sh; empty APN = the network's default).
 
 uci -q batch <<'EOF'
 set system.@system[0].hostname='mi10'
@@ -50,6 +52,15 @@ set dhcp.usb.force='1'
 set dhcp.usb.ra='disabled'
 set dhcp.usb.dhcpv6='disabled'
 EOF
+
+APN= USERNAME= PASSWORD= AUTH=
+[ -f /etc/mi10/modem.conf ] && . /etc/mi10/modem.conf
+uci set network.wan=interface
+uci set network.wan.proto='mi10lte'
+uci set network.wan.apn="$APN"
+[ -n "$USERNAME" ] && uci set network.wan.username="$USERNAME"
+[ -n "$PASSWORD" ] && uci set network.wan.password="$PASSWORD"
+[ -n "$AUTH" ] && uci set network.wan.auth="$AUTH"
 
 # (force='1' above: serve DHCP without first probing for another DHCP
 # server. These are our own networks, and a PC sharing its connection over

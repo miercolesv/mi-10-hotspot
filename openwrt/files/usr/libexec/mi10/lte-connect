@@ -1,0 +1,47 @@
+#!/bin/sh
+# Run by netifd for proto "mi10lte": keep a data session up.
+#   lte-connect INTERFACE MUX APN USERNAME PASSWORD AUTH
+# Waits for the modem, makes the rmnet link (QMAP mux MUX on rmnet_mhi0,
+# the modem's IP_HW0 channel), and runs mi10-qmi connect, which holds the
+# session and runs lte-up once connected. When the session ends, the link
+# is marked down and it tries again, backing off up to 2 minutes.
+
+. /lib/functions.sh
+. /lib/netifd/netifd-proto.sh
+
+INTERFACE=$1 MUX=${2:-1} APN=$3 USERNAME=$4 PASSWORD=$5 AUTH=$6
+PHY=rmnet_mhi0
+DEV=wwan0
+child=
+
+trap '[ -n "$child" ] && kill $child && wait $child; exit 0' TERM INT
+
+delay=10
+while :; do
+	# the modem: booted, with its data service registered
+	until [ -d /sys/class/net/$PHY ] && mi10-qmi -t 2000 lookup 1 >/dev/null 2>&1; do
+		sleep 5
+	done
+	ip link set $PHY up
+	if [ ! -d /sys/class/net/$DEV ]; then
+		# downlink packets arrive several to a frame (QMAP aggregation)
+		ip link add link $PHY name $DEV type rmnet mux_id "$MUX" ingress-deaggregation on ||
+			logger -t mi10-lte "cannot create $DEV on $PHY (mux $MUX)"
+	fi
+	ip link set $DEV up
+
+	started=$(date +%s)
+	mi10-qmi -t 10000 connect -e 4 -m "$MUX" ${APN:+-a "$APN"} \
+		${USERNAME:+-u "$USERNAME" -p "$PASSWORD"} ${AUTH:+-A "$AUTH"} \
+		-H "/usr/libexec/mi10/lte-up $INTERFACE $DEV" &
+	child=$!
+	wait $child
+	child=
+
+	# the session is over: link down for netifd, then try again
+	proto_init_update "$DEV" 0
+	proto_send_update "$INTERFACE"
+	[ $(($(date +%s) - started)) -gt 300 ] && delay=10
+	sleep $delay
+	[ $delay -lt 120 ] && delay=$((delay * 2))
+done
