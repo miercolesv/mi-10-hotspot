@@ -52,7 +52,7 @@ If the screen stays on the boot logo, the display path didn't come up. `logread 
 git pull && tools/build.sh ~/Downloads/mi10-backup/boot.img
 ```
 
-The build prints the Wi-Fi name and password. The defaults are `Mi10-Hotspot` on 2.4 GHz with country `XX`; to change them, set `WIFI_SSID`, `WIFI_PSK`, `WIFI_BAND=5g` or `WIFI_COUNTRY` before building. On the phone, LuCI's **Network → Wireless** changes them until the next reboot.
+The build prints the Wi-Fi name and password. The defaults are `Mi10-Hotspot` on 2.4 GHz; to change them, set `WIFI_SSID`, `WIFI_PSK`, `WIFI_BAND=5g` or `WIFI_COUNTRY` before building. On the phone, LuCI's **Network → Wireless** changes them until the next reboot.
 
 ```bash
 adb reboot bootloader

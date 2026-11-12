@@ -180,7 +180,7 @@ WIFI_CONF=$WORK/wifi.conf
 if [ -f "$WIFI_CONF" ]; then . "$WIFI_CONF"; fi
 SSID=${WIFI_SSID:-${SSID:-Mi10-Hotspot}}
 PSK=${WIFI_PSK:-${PSK:-$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16)}}
-COUNTRY=${WIFI_COUNTRY:-${COUNTRY:-XX}}
+COUNTRY=${WIFI_COUNTRY:-${COUNTRY:-}}
 BAND=${WIFI_BAND:-${BAND:-2g}}
 [ "$PSK" = device ] || [ ${#PSK} -ge 8 ] || die "WIFI_PSK must be at least 8 characters"
 printf "SSID='%s'\nPSK='%s'\nCOUNTRY='%s'\nBAND='%s'\n" "$SSID" "$PSK" "$COUNTRY" "$BAND" > "$WIFI_CONF"
@@ -188,7 +188,7 @@ chmod 600 "$WIFI_CONF"
 mkdir -p "$FILES/etc/mi10"
 cp "$WIFI_CONF" "$FILES/etc/mi10/wifi.conf"
 chmod 600 "$FILES/etc/mi10/wifi.conf"
-echo "Wi-Fi: SSID '$SSID', band $BAND, country $COUNTRY (password in $WIFI_CONF)"
+echo "Wi-Fi: SSID '$SSID', band $BAND, country ${COUNTRY:-world default} (password in $WIFI_CONF)"
 
 # Mobile data settings, kept like the Wi-Fi ones ($WORK/modem.conf).
 MODEM_CONF=$WORK/modem.conf

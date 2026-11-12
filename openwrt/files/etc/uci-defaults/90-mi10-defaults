@@ -64,7 +64,7 @@ uci set network.wan.apn="$APN"
 
 # Wi-Fi access point settings (LuCI: Network -> Wireless; read by
 # /usr/libexec/mi10/wifi-up), from the build's /etc/mi10/wifi.conf
-SSID=Mi10-Hotspot PSK= COUNTRY=XX BAND=2g CHANNEL=
+SSID=Mi10-Hotspot PSK= COUNTRY= BAND=2g CHANNEL=
 [ -f /etc/mi10/wifi.conf ] && . /etc/mi10/wifi.conf
 touch /etc/config/mi10wifi
 chmod 600 /etc/config/mi10wifi
@@ -85,7 +85,7 @@ fi
 uci set mi10wifi.ap.ssid="$SSID"
 uci set mi10wifi.ap.key="$PSK"
 uci set mi10wifi.ap.band="$BAND"
-uci set mi10wifi.ap.country="$COUNTRY"
+[ -n "$COUNTRY" ] && uci set mi10wifi.ap.country="$COUNTRY"
 if [ "$BAND" = 5g ]; then
 	uci set mi10wifi.ap.channel_5g="${CHANNEL:-36}"
 	uci set mi10wifi.ap.channel_2g=6

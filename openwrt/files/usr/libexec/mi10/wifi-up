@@ -90,7 +90,8 @@ write_hostapd_conf() {
 	COUNTRY=$(uci -q get mi10wifi.ap.country)
 	SSID=$(printf %s "${SSID:-Mi10-Hotspot}" | tr -d '\n\r')
 	PSK=$(printf %s "$PSK" | tr -d '\n\r')
-	case "$COUNTRY" in [A-Z][A-Z]) ;; *) COUNTRY=XX ;; esac
+	# no country: the driver's world default (the most restrictive)
+	case "$COUNTRY" in [A-Z][A-Z]) ;; *) COUNTRY= ;; esac
 	if [ "$BAND" = 5g ]; then
 		CHANNEL=$(uci -q get mi10wifi.ap.channel_5g)
 		case "$CHANNEL" in 36|40|44|48) ;; *) CHANNEL=36 ;; esac
@@ -114,8 +115,10 @@ write_hostapd_conf() {
 		echo "driver=nl80211"
 		echo "ctrl_interface=/var/run/hostapd"
 		echo "ssid=$SSID"
-		echo "country_code=$COUNTRY"
-		echo "ieee80211d=1"
+		if [ -n "$COUNTRY" ]; then
+			echo "country_code=$COUNTRY"
+			echo "ieee80211d=1"
+		fi
 		echo "wmm_enabled=1"
 		echo "ieee80211n=1"
 		echo "channel=$CHANNEL"
@@ -137,7 +140,7 @@ write_hostapd_conf() {
 		echo "$key"
 	} > "$HOSTAPD_CONF"
 	chmod 600 "$HOSTAPD_CONF"
-	kmsg "wifi: access point '$SSID', band $BAND, channel $CHANNEL, country $COUNTRY"
+	kmsg "wifi: access point '$SSID', band $BAND, channel $CHANNEL, country ${COUNTRY:-world default}"
 }
 
 mount_firmware || exit 1

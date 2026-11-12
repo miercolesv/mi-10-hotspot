@@ -48,11 +48,10 @@ return view.extend({
 		o.retain = true;
 
 		o = s.option(form.Value, 'country', _('Country code'),
-			_('Two letters, such as XX. Sets the allowed channels and power; use the country the phone is in.'));
-		o.default = 'XX';
-		o.rmempty = false;
+			_('Two-letter code of the country the phone is in. Sets the allowed channels and power. Empty: the driver\'s world default, which allows fewer channels.'));
+		o.optional = true;
 		o.validate = function(section_id, value) {
-			return /^[A-Z]{2}$/.test(value) ? true : _('Two capital letters, such as XX');
+			return (!value || /^[A-Z]{2}$/.test(value)) ? true : _('Two capital letters');
 		};
 
 		return m.render();

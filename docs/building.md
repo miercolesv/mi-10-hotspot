@@ -25,7 +25,7 @@ tools/build.sh <boot.img>
 | `WIFI_SSID` | `Mi10-Hotspot` | network name |
 | `WIFI_PSK` | random, saved in `build/wifi.conf` | password; `device` = derived per phone and shown on its screen |
 | `WIFI_BAND` | `2g` | `2g` or `5g` |
-| `WIFI_COUNTRY` | `XX` | regulatory country |
+| `WIFI_COUNTRY` | none (world default) | two-letter regulatory country |
 | `MODEM_APN` | empty (network default) | APN; saved in `build/modem.conf` |
 | `MODEM_USER`, `MODEM_PASS`, `MODEM_AUTH` | none | APN credentials, `pap`/`chap`/`both` |
 | `SSH_PUBKEYS` | `~/.ssh/*.pub` | keys authorized for root; `none` to skip |
