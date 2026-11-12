@@ -137,6 +137,7 @@ Build details:
   - The firmware loaded and MHI reached mission mode, but the driver timed out with "FW ready".
   - Cause: the 4.19 kernel has no in-kernel QRTR name service; Android runs `qrtr-ns` in userspace.
   - Fix: `build.sh` cross-compiles Linaro `qrtr-ns`/`qrtr-lookup` (BSD-3, pinned to the last commit containing `ns.c`) with the OpenWrt toolchain, and `mi10-qrtr-ns` starts it at boot.
+  - Second attempt: QMI to the firmware connected, but it stalled after host capabilities. The stock DT has `cnss-daemon-support`, so the driver declares 2 QMI clients and the firmware waits for Android's `cnss-daemon`. `build.sh` now NOPs that property in our copy of the DTB (verified with `dtc`: one line per variant). `mi10-wifi` also writes `fs_ready=1` (cold boot calibration), as Android's `init.target.rc` does.
   - The same name service is a prerequisite for the modem's QMI services in Phase 4. `tqftpserv` (the open replacement for Android's `tftp_server`) can be built the same way.
 - `qcacld` + firmware + ini, `hostapd`, `br-lan`, `dnsmasq`.
 - Test the uplink by sharing a laptop's internet over USB, so Wi-Fi is proven before the modem.

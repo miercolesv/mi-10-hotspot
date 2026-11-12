@@ -160,8 +160,15 @@ step "Packing the initramfs and boot image"
 OUT=$WORK/out
 mkdir -p "$OUT"
 python3 -I "$ROOT/tools/mkinitramfs.py" "$ROOTFS" "$OUT/initramfs.cpio.gz"
+# Device tree: identical to stock except for "cnss-daemon-support" on the
+# QCA6390 node. With it, the Wi-Fi firmware waits for Android's cnss-daemon
+# as a second QMI client and never reports ready.
+rm -rf "$WORK/stock-unpacked"
+python3 -I "$ROOT/tools/bootimg.py" unpack "$STOCK" "$WORK/stock-unpacked" >/dev/null
+python3 -I "$ROOT/tools/dtb-drop-prop.py" "$WORK/stock-unpacked/dtb" "$OUT/dtb" \
+	qcom,cnss-qca6390 cnss-daemon-support
 python3 -I "$ROOT/tools/bootimg.py" repack "$STOCK" "$OUT/mi10-openwrt-boot.img" \
-	--ramdisk "$OUT/initramfs.cpio.gz"
+	--ramdisk "$OUT/initramfs.cpio.gz" --dtb "$OUT/dtb"
 size=$(stat -c %s "$OUT/mi10-openwrt-boot.img")
 [ "$size" -le "$BOOT_PARTITION_BYTES" ] || die "image is $size bytes, larger than the boot partition"
 cp "$BIN"/*.manifest "$OUT/packages.manifest" 2>/dev/null || true

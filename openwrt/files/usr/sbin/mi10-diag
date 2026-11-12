@@ -73,7 +73,9 @@ ls /sys/class/ieee80211 2>/dev/null
 iw dev 2>/dev/null
 pidof hostapd >/dev/null && echo "hostapd running" || echo "hostapd not running"
 [ -S /var/run/hostapd/wlan0 ] && hostapd_cli -i wlan0 status 2>/dev/null | grep -E '^(state|channel|freq|ssid|num_sta|bssid)'
-dmesg | grep -iE 'cnss|wlan_hdd|hdd_|qcacld|wlfw|firmware|bdf|regdb' | grep -viE 'debugfs' | tail -n 40
+dmesg | grep -iE 'cnss|wlan_hdd|hdd_|qcacld|wlfw|firmware|bdf|regdb|calibrat' | grep -viE 'debugfs' | tail -n 70
+echo "-- hostapd / wifi service log"
+logread 2>/dev/null | grep -iE 'hostapd|wlan0|br-lan|mi10: wifi' | grep -v 'owrt:' | tail -n 30
 
 sec "pstore (previous boot logs)"
 ls -la /sys/fs/pstore 2>/dev/null

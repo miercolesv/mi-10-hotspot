@@ -6,6 +6,12 @@
 >
 > **Fix:** `build.sh` now cross-compiles Linaro's open-source `qrtr-ns` (and `qrtr-lookup`, for debugging) with the OpenWrt toolchain, and `mi10-qrtr-ns` starts it at boot.
 >
+> **Second attempt.** With `qrtr-ns` running, the driver reached the firmware's control service and sent its capabilities. Then the firmware went silent. Two more Android-only steps were missing:
+> - **The second-client flag.** The stock device tree marks the Wi-Fi node `cnss-daemon-support`, so the driver tells the firmware to expect a second client: Android's userspace `cnss-daemon`. The firmware waits for it indefinitely. `build.sh` now removes that one property from our copy of the device tree (`tools/dtb-drop-prop.py`). Nothing else changes: `dtc` shows a one-line difference per variant, and the kernel is byte-identical. The mainline driver for this chip always declares a single client.
+> - **Calibration.** Android writes `fs_ready=1` during boot, which runs the firmware's cold boot calibration before the driver loads. `mi10-wifi` now does the same.
+>
+> Also, the firmware lives under `image/qca6390/` on this board, which is why the first "firmware present" line was empty.
+>
 > **SSH:** the image now has a fixed SSH host key, generated once per build directory, so ssh stops warning about a changed key after every boot. Run `ssh-keygen -R 192.168.77.1` once to forget the old entry.
 
 Phase 1 is done: OpenWrt boots on the stock kernel in about 9 s, and SSH over USB works.
