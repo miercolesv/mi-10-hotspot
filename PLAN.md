@@ -1,155 +1,137 @@
-# Mi 10 Hotspot OS — Plan (rev 2: battery first)
+# Mi 10 Hotspot OS — Plan (rev 3: OpenWrt proof of concept)
 
 ## Goal
 
 Turn a Xiaomi Mi 10 (global, `umi`) into what is effectively a **4G MiFi**: a headless device that shares mobile data over Wi-Fi (and USB-C later), built for the **longest possible battery life**. No Android framework.
 
-- SIM: a prepaid operator. **LTE only is enough**, so 5G is out of scope.
+- SIM: a prepaid operator. LTE only is enough; 5G is out of scope.
 - USB tethering: wanted, but not essential.
-- **Success metric:** hours of hotspot runtime on one charge in the standard test profiles (Phase 0), compared with stock Android on the same phone.
+- **Success metric:** hours of hotspot runtime on one charge in the standard test profiles, compared with LineageOS on the same phone.
 
-## Where the battery goes, and what the OS controls
+## The stack
 
-- **The radios (LTE modem and Wi-Fi access point) use most of the power.** Their firmware is the same whatever OS runs on top, so they set the ceiling.
-- The OS controls two things:
-  1. **Whether the processor, memory and internal links sleep between packets.** This is kernel power management.
-  2. **Policy:** Wi-Fi off when nobody is connected, LTE only, VoLTE/IMS off, only the small CPU cores, and no background wake-ups.
-- (2) is where removing Android pays off. For (1), Qualcomm's vendor kernel is far ahead of mainline on this chip. On mainline, the SDX55 modem **does not survive system suspend**: on the Poco F3 port (same chip and modem), a reboot is the only fix. For a battery device that rules mainline out as the main path.
+| Layer | What | Notes |
+|---|---|---|
+| Bootloader | Stock XBL/ABL, already unlocked | Never touched, so fastboot always works |
+| Kernel | **LineageOS SM8250 4.19**, pinned at `71b13e62f057` (tip of `lineage-23.2`) | Identical to what the phone runs now (`4.19.325-cip131`). It carries the long-term 4.19 security patches from the CIP project. |
+| Userspace | **OpenWrt** (current stable, `armsr/armv8` target, rootfs only) | We use OpenWrt's userspace and ignore its kernel. It gives us `netifd`, `hostapd`, `dnsmasq`, `odhcpd`, the firewall, QMI tools, the LuCI web UI and the UCI config system. |
+| Vendor pieces | Wi-Fi firmware and ini, SDX55 images, carrier configs, the Stage 1 modem helpers | Pulled from the phone's own partitions, never committed to the repo |
 
-## Approach: vendor kernel + tiny Linux userspace
+**Why OpenWrt:** it's a ready-made router userspace, so the proof of concept is mostly integration work rather than writing networking glue. Routers never sleep, so suspend support is added by us (`powerd`, Phase 5). Phase 5 also decides, from measurements, whether to keep OpenWrt or move to a leaner Buildroot image.
 
-This is how commercial hotspots are built: Qualcomm's kernel plus a minimal embedded Linux userspace. No Android init, framework, Java or HALs.
+## Why the vendor kernel, not mainline
 
-- **Kernel:** the LineageOS SM8250 kernel (4.19, `kona` defconfig plus Xiaomi fragments). It is the same kernel the phone runs today under LineageOS 23 (Android 16). We pin its exact commit and strip it down to what the hotspot needs.
-- **Userspace:** Buildroot, BusyBox init, read-only squashfs. It is not based on any distro: it is a custom firmware image, in the same family as OpenWrt-style router firmware.
-- **Mainline:** parked (see the end of this file).
-
-## Hardware (Mi 10 global)
-
-| Block | Part | Vendor-kernel driver | Use |
-|---|---|---|---|
-| Modem | SDX55, external and flashless | `esoc` (mdm-4x) + MHI + `mhi_netdev`/`rmnet` | LTE data |
-| Wi-Fi | QCA6390 | `cnss2` + `qcacld-3.0` (in-tree) | Access point |
-| Charger / fuel gauge | PM8150B | `qpnp-smb5` + `qpnp-qg` | Charging, battery %, charge limit |
-| USB-C | dwc3 + PD | gadget (NCM) | SSH for debugging, later USB tethering |
-| Display | AMOLED | `msm_drm` | Kept **off** (a status screen on button press is an option for later) |
-| Never loaded | ADSP, CDSP, SLPI, GPU, camera, audio, BT, NFC, haptics | – | Must confirm that none of them boot by themselves |
+- The radios use most of the battery, and the OS's job is to let the processor, memory and PCIe links sleep between packets. Qualcomm's kernel does this well on this chip; mainline doesn't yet.
+- On mainline, the SDX55 modem doesn't survive suspend: on the Poco F3 port (same chip and modem), a reboot is the only fix.
+- Mainline stays parked until that changes.
 
 ## Architecture
 
 ```
- SIM ─ SDX55 ─PCIe/MHI─► rmnet (wwan0) ─nftables NAT─► br-lan ─┬─► wlan0 (hostapd, qcacld)
-         ▲                                                     └─► usb0  (NCM gadget, later)
+ SIM ─ SDX55 ─PCIe/MHI─► rmnet (wan) ─firewall NAT─► br-lan ─┬─► wlan0 (hostapd, qcacld)
+         ▲                                                   └─► usb0  (NCM gadget, later)
          │
-   modem boot helpers ─ tftp ─ qmicli/hotspotd         powerd · dnsmasq · IPv6 relay · dropbear
+   modem boot helpers (procd service) ─ tftp ─ QMI (uqmi / qmicli / ModemManager)
+   OpenWrt: procd · netifd · dnsmasq · odhcpd · dropbear · LuCI     + our powerd
 ```
 
-**Boot:** the stock XBL/ABL bootloaders are never touched, so fastboot always works.
-- **During bring-up (Phases 1–5):** the whole OS lives in the initramfs and is started with `fastboot boot` (it runs from RAM, nothing is flashed). LineageOS stays installed, and a reboot goes back to it.
-- **Final layout (decided in Phase 6):** either the OS stays entirely inside the boot image, MiFi-style, plus a small config partition, or it moves to a squashfs on `userdata`.
+**Boot:** during development, everything runs from RAM. The kernel, the `umi` DTB and an OpenWrt initramfs go into an Android boot image, started with `fastboot boot`. Nothing is flashed, LineageOS stays installed, and a reboot goes back to it. The final layout is decided in Phase 6.
 
-## Power design (MiFi behaviour)
+**Debug loop with no serial port:** SSH over USB once the USB gadget works. Until then: boot the test image, reboot into LineageOS, and read the previous boot's kernel log from `/sys/fs/pstore` as root.
+
+## Known friction: OpenWrt on a 4.19 Android kernel
+
+| Issue | Plan |
+|---|---|
+| OpenWrt's current firewall (fw4) puts NAT in an nftables `inet` table. I believe that needs kernel 5.2 or later; to be confirmed in Phase 2. | Option 1: OpenWrt's older iptables firewall (fw3); the Android kernel already has iptables NAT for tethering. Option 2: enable nftables in our kernel build and add or backport `inet` NAT. |
+| OpenWrt's Wi-Fi scripts assume mac80211 drivers. `qcacld` is a cfg80211 "FullMAC" driver that creates `wlan0` itself. | PoC: start `hostapd` from its own procd service and add `wlan0` to `br-lan`. Later: a small custom wireless handler. |
+| The Android kernel config may lack things OpenWrt expects (devtmpfs, bridge, nftables, USB NCM gadget) | First try the **stock kernel binary as is**; rebuild only for what's missing (Phase 2) |
+| The modem's QMI control may be reachable only over QRTR, not as a `/dev/cdc-wdm`-style device | Try `uqmi` on the MHI QMI pipe if the kernel exposes one; otherwise `qmicli`/ModemManager over QRTR; wire it into a netifd protocol handler |
+| The Stage 1 modem helpers are Android programs | Run them through Android's dynamic linker from read-only copies of `vendor` and `system`, as a procd service. Replace them with open tools later. |
+
+## Power design (MiFi behaviour, Phase 5)
 
 | State | Wi-Fi | Modem | System |
 |---|---|---|---|
-| **Standby** (no clients for N min, default 10) | AP **off** | LTE attached, radio idle | Suspended. Wakes on the power button or a USB plug-in. |
-| **Idle** (clients connected, no traffic) | AP beaconing, with qcacld power saving / wake-on-WLAN if available | Radio idle | Suspended between packets |
-| **Active** | On | Connected | Awake, small cores only |
+| Standby (no clients for N min, default 10) | AP off | LTE attached, radio idle | Suspended; wakes on the power button or USB |
+| Idle (clients connected, no traffic) | AP beaconing, with qcacld power saving / wake-on-WLAN if available | Radio idle | Suspended between packets |
+| Active | On | Connected | Awake, small cores only |
 
 Policy settings:
-- LTE-only mode, and VoLTE/IMS registration off (it keeps up its own keep-alive traffic).
-- The 4 small Cortex-A55 cores only; the big cores are taken offline.
-- Two Wi-Fi profiles: **eco** (2.4 GHz, 20 MHz, lower TX power) and **performance** (5 GHz, 80 MHz). Tune the DTIM interval.
-- No periodic userspace wake-ups. Time is synced once per connection. Kernel autosleep is on.
-- When plugged in: a charge limit (for example 80 %) through the `smb5` sysfs settings (the exact setting still has to be checked).
-
-## Userspace (complete list)
-
-- BusyBox init + mdev, dropbear.
-- **Modem bring-up, in two stages:**
-  - **Stage 1:** Qualcomm's own helpers (`mdm_helper`, `ks`, `tftp_server`). They run directly through Android's dynamic linker, from read-only copies of the stock vendor and system images. Android itself never runs: no init, no framework. This mirrors how the Poco F3 project first ran `ks`.
-  - **Stage 2:** replace them with open tools (the Sahara and EFS servers from the Poco F3 reverse-engineering work, plus `tqftpserv`), so no Android code runs at all.
-- `qmicli` (libqmi over QRTR) plus **hotspotd**: connect with the operator's APN, watch the link, reconnect, reset the modem as a last resort.
-- `hostapd` (upstream, nl80211) and the tuned `WCNSS_qcom_cfg.ini`.
-- `dnsmasq`, `nftables` (NAT in `ip`-family tables, because NAT in `inet`-family tables needs a newer kernel than 4.19), an IPv6 relay.
-- **powerd:** autosleep, Wi-Fi off when idle, buttons, charge limit, thermal limits.
+- LTE only, VoLTE/IMS off, big CPU cores offline.
+- Wi-Fi profiles: eco (2.4 GHz, 20 MHz) and performance (5 GHz, 80 MHz).
+- Turn off periodic wake-ups: procd's watchdog ping, NTP polling, and periodic LuCI/rpcd timers.
+- A charge limit when plugged in.
 
 ## Phases
 
 ### Phase 0 — Safety and baseline
-**Starting point:** the bootloader is already unlocked, and the phone runs LineageOS 23 (Android 16).
-
-- Confirm that `fastboot boot <img>` works on this bootloader. Every bring-up phase depends on it.
-- **Back up every partition** using LineageOS's rooted debugging (`adb root` + `dd`), above all the modem NV partitions (`mdm1m9kefs1-3`, `modemst1/2`, `fsg`, `fsc`, `persist`). If they're lost, the IMEI and calibration are gone for good.
-- Note the running kernel version (`uname -a`) so we can pin the matching `lineage-23.x` kernel commit.
-- Keep copies of the `vendor`, `system` and firmware images currently on the phone, for the Stage 1 helpers, the firmware and the carrier configs. They are proprietary: the repo stores scripts that extract them, never the files.
-- Record the operator's APN and the LTE bands in use (`*#*#4636#*#*`).
-- **Battery baseline under LineageOS.** It uses the same kernel as our build, so the comparison isolates exactly what dropping Android's userspace gains. Same SIM, same spot, a full rundown for each profile, recording %/hour:
+- Confirm that `fastboot boot` works by booting the phone's own boot image that way.
+- Get the partition list. Back up every partition with `adb root` + `dd`, above all `mdm1m9kefs1-3`, `modemst1/2`, `fsg`, `fsc` and `persist` (IMEI and calibration; losing them can't be undone).
+- Get the kernel config (`/proc/config.gz`), the stock `boot` image, and copies of `vendor`, `system` and the firmware.
+- Record the operator's APN and the LTE bands in use.
+- Battery baseline under LineageOS (same kernel, so it isolates what removing Android's userspace gains), as %/hour:
   - **(A)** hotspot on, no clients
   - **(B)** one idle client
   - **(C)** one client with a steady modest load
-  - **(D)** screen off, airplane mode (the standby floor)
+  - **(D)** screen off, airplane mode
 
-**Exit:** backups stored off the phone, and the baseline table. **These are the numbers to beat.**
+**Exit:** backups stored off the phone, the config and images, and the baseline table.
 
-### Phase 1 — Vendor kernel, minimal userspace
-- Build the LineageOS SM8250 kernel for `umi`, and a Buildroot rootfs with SSH over the USB NCM gadget. Panel off, and pstore/ramoops for crash logs.
-- Prove that suspend and resume work (woken by the power button), and measure the drain while suspended using the fuel gauge.
+### Phase 1 — OpenWrt boots (no kernel build)
+- OpenWrt ImageBuilder (`armsr/armv8`) → rootfs → initramfs.
+- Repack the **stock LineageOS kernel and DTB** with it into a boot image, and start it with `fastboot boot`.
+- Panel off, USB gadget, SSH. If something's missing, the pstore logs tell us what.
 
-**Exit:** suspend drain close to baseline (D).
+**Exit:** SSH into OpenWrt on the phone.
 
-### Phase 2 — LTE modem
-- Boot the modem through `esoc` with the Stage 1 helpers. QMI over QRTR with `qmicli`. operator's APN, LTE only, IMS off, `rmnet` data.
-- Check that the connection survives suspend, and that incoming data wakes the system.
+### Phase 2 — Our own kernel build
+- Build `lineage-23.2` @ `71b13e62f057` with the `kona` defconfig, the Xiaomi fragments and an OpenWrt fragment (whatever Phase 1 showed was missing, plus the firewall choice).
+- `qcacld` and the other modules go into the rootfs.
 
-**Exit:** 24 hours of data with suspend enabled.
+**Exit:** reproducible kernel build, with Phase 1 still passing.
 
 ### Phase 3 — Wi-Fi access point
-- `qcacld-3.0` + firmware + ini, and `hostapd`.
-- **Key unknown:** can the system suspend while clients are connected (wake-on-WLAN in AP mode), and does qcacld's power saving for an AP with no clients ("Green AP") work?
+- `qcacld` + firmware + ini, `hostapd`, `br-lan`, `dnsmasq`.
+- Test the uplink by sharing a laptop's internet over USB, so Wi-Fi is proven before the modem.
 
-**Exit:** a client stays connected across suspend cycles, with drain measured for profiles A and B.
+**Exit:** several clients connected, `iperf3` numbers recorded.
 
-### Phase 4 — Hotspot glue and MiFi behaviour
-- NAT, DHCP/DNS, IPv6, hotspotd, Wi-Fi off when idle, buttons, the charge limit.
-- USB tethering over NCM. Optional: read the operator SMS/USSD (balance, bundle expiry) over QMI.
+### Phase 4 — LTE modem → proof of concept complete
+- The SDX55 boot helpers run as a procd service. Then QMI, the operator's APN, LTE only and IMS off. `rmnet` becomes the netifd `wan` interface.
 
-**Exit:** cold boot to working hotspot with no manual steps.
+**Exit:** Wi-Fi clients browse over LTE, starting from a cold boot with no manual steps.
 
-### Phase 5 — Power tuning loop
-- Measure → tune → compare with the baseline for each profile.
-- Stage 2: replace the Qualcomm helpers with the open tools.
+### Phase 5 — Battery
+- `powerd`: autosleep through the kernel's wakelocks, Wi-Fi off when idle, buttons, small cores only, charge limit.
+- Remove periodic wake-ups, then measure profiles A–D against the LineageOS baseline.
+- **Decide:** keep OpenWrt, or move to Buildroot if OpenWrt's idle overhead shows up in the numbers.
 
 **Exit:** better than the baseline on A, B and C, with the numbers reported.
 
 ### Phase 6 — Harden and package
-- Read-only root, hardware watchdog, a 7-day test.
-- Reproducible build, flashing and recovery scripts.
+- Flash to `boot` (or decide on another final layout), with config kept on a small partition.
+- USB tethering (NCM), replacing the Stage 1 helpers with open tools, the hardware watchdog, a 7-day test.
+- Flashing and recovery scripts.
 
 ## Risks
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| Vendor drivers and helpers expect Android userspace (Android properties, `cnss-daemon`, ini paths, `esoc` waiting for `mdm_helper`) | Medium | Medium | Small shims; Stage 2 open tools |
-| The system can't suspend while the AP has clients, so profiles B and C are dominated by an awake processor | Medium | High | qcacld wake-on-WLAN and AP options; Wi-Fi off when idle; small cores only; report the real numbers |
-| The result doesn't beat stock Android by a meaningful margin | Medium | High | Phase 0 baseline shows this early; Plan B |
-| Old 4.19 kernel | Low | Low | Only LAN-facing services, a firewall, and the carrier side is behind carrier NAT |
+| OpenWrt userspace vs the 4.19 Android kernel (firewall, Wi-Fi scripts, missing config) | High | Medium | See "Known friction" above; kernel rebuild in Phase 2 |
+| Vendor drivers and helpers expect Android userspace (Android properties, `cnss-daemon`, ini paths, `esoc` waiting for `mdm_helper`) | Medium | Medium | Small shims; open tools later |
+| The system can't suspend while the AP has clients | Medium | High | qcacld wake-on-WLAN and AP options; Wi-Fi off when idle; report the real numbers |
+| The result doesn't beat LineageOS by a meaningful margin | Medium | High | The baseline shows this early; Plan B |
 | Losing the NV/IMEI partitions | Low | Very high | Phase 0 backups; never write to the modem NV partitions |
 
 ## Plan B
-
-The LineageOS install already on the phone, debloated and headless, with the same policies wherever Android allows them. It uses the same kernel, so the battery gap with our build is **unknown until measured**: that is why the baseline exists.
-
-## Parked: mainline track
-
-The original rev-1 approach: mainline kernel plus the out-of-tree SDX55 patches from the Poco F3. It's the cleanest stack, but the modem can't survive suspend there, and mainline power management on this chip is behind. Reconsider only if mainline SDX55 suspend and resume get solved.
+The LineageOS install already on the phone, debloated and headless, with the same policies wherever Android allows them.
 
 ## Proposed repo layout
 ```
-kernel/     defconfig fragment, patches on a pinned LineageOS branch, dts tweaks
-buildroot/  external tree (packages, rootfs overlay, image recipe)
-overlay/    hostapd, dnsmasq, nftables, init scripts, default config
-tools/      hotspotd, powerd, modem bring-up (stage 1 wrapper → stage 2 open tools)
+kernel/     defconfig fragments, patches on lineage-23.2 @ 71b13e62f057
+openwrt/    ImageBuilder profile: package list, files/ overlay (UCI defaults, init scripts)
+tools/      powerd, modem bring-up wrapper, boot image packing, backup scripts
 firmware/   extraction scripts only (no blobs committed)
 docs/       hardware facts, baseline table, bring-up log, recovery guide
 ```
