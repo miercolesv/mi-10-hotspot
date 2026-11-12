@@ -17,6 +17,27 @@ Turn a Xiaomi Mi 10 (global, `umi`) into what is effectively a **4G MiFi**: a he
 | Userspace | **OpenWrt** (current stable, `armsr/armv8` target, rootfs only) | We use OpenWrt's userspace and ignore its kernel. It gives us `netifd`, `hostapd`, `dnsmasq`, `odhcpd`, the firewall, QMI tools, the LuCI web UI and the UCI config system. |
 | Vendor pieces | Wi-Fi firmware and ini, SDX55 images, carrier configs, the Stage 1 modem helpers | Pulled from the phone's own partitions, never committed to the repo |
 
+## Confirmed device facts (Phase 0)
+
+- **Partitions:** A-only (no `_a`/`_b`), with a separate `recovery`. `system` and `vendor` live inside `super` (dynamic partitions).
+- **Boot:** `boot` is 128 MiB, uses boot image header v2, and holds the kernel and DTB; `dtbo` is a separate partition that the bootloader applies. **`fastboot boot` works.**
+- **Modem NV (back up, never write):** `mdm1m9kefs1/2/3`, `mdm1m9kefsc`, `modemst1/2`, `fsg`, `fsc`, `persist`/`persistbak`, `mdmddr`.
+- **Firmware:** the `modem` partition (a FAT image holding the SDX55 images under `image/sdx55m/`) can be mounted read-only in place, no copying needed. The Wi-Fi firmware and `WCNSS_qcom_cfg.ini` are in `vendor`.
+- **Stock kernel config** (`kona-perf_defconfig` + `debugfs.config` + `xiaomi/sm8250-common.config`):
+  - **Already present:**
+    - initramfs support and `/proc/config.gz`
+    - USB gadgets through configfs, including **NCM** (SSH over USB)
+    - **pstore/ramoops**, so crash logs can be read back from LineageOS
+    - **iptables NAT + MASQUERADE**, and **bridging**
+    - wakelocks
+    - the whole modem stack built in: `ESOC_MDM_4x`, `MHI_BUS`, `MHI_UCI`, `MHI_NETDEV`, `QRTR_MHI`, `RMNET`
+    - the Wi-Fi stack built in: `CNSS2`, `QCA_CLD_WLAN`
+  - **Missing:**
+    - nftables, so OpenWrt's current firewall (fw4) won't work and the PoC uses fw3/iptables
+    - devtmpfs, which procd can probably do without (to confirm in Phase 1)
+    - `PM_AUTOSLEEP`, so suspend is driven from userspace, as Android does it
+- **Power-saving catch:** the kernel command line boots with `lpm_levels.sleep_disabled=1`. Android's `init.qcom.post_boot.sh` (the `kona` section) turns the deep sleep states back on later, and also sets the CPU, L3 cache and memory-bus scaling and UFS clock gating. **Our image has to carry an equivalent script, or the chip never reaches deep sleep.**
+
 **Why OpenWrt:** it's a ready-made router userspace, so the proof of concept is mostly integration work rather than writing networking glue. Routers never sleep, so suspend support is added by us (`powerd`, Phase 5). Phase 5 also decides, from measurements, whether to keep OpenWrt or move to a leaner Buildroot image.
 
 ## Why the vendor kernel, not mainline
@@ -43,7 +64,7 @@ Turn a Xiaomi Mi 10 (global, `umi`) into what is effectively a **4G MiFi**: a he
 
 | Issue | Plan |
 |---|---|
-| OpenWrt's current firewall (fw4) puts NAT in an nftables `inet` table. I believe that needs kernel 5.2 or later; to be confirmed in Phase 2. | Option 1: OpenWrt's older iptables firewall (fw3); the Android kernel already has iptables NAT for tethering. Option 2: enable nftables in our kernel build and add or backport `inet` NAT. |
+| The stock kernel has no nftables, so fw4 can't run. Its `inet`-family NAT also needs a newer kernel than 4.19 (I believe 5.2). | **PoC:** OpenWrt's iptables firewall (fw3); the stock kernel's iptables NAT is already there. **Later, only if needed:** enable nftables in our own kernel build. |
 | OpenWrt's Wi-Fi scripts assume mac80211 drivers. `qcacld` is a cfg80211 "FullMAC" driver that creates `wlan0` itself. | PoC: start `hostapd` from its own procd service and add `wlan0` to `br-lan`. Later: a small custom wireless handler. |
 | The Android kernel config may lack things OpenWrt expects (devtmpfs, bridge, nftables, USB NCM gadget) | First try the **stock kernel binary as is**; rebuild only for what's missing (Phase 2) |
 | The modem's QMI control may be reachable only over QRTR, not as a `/dev/cdc-wdm`-style device | Try `uqmi` on the MHI QMI pipe if the kernel exposes one; otherwise `qmicli`/ModemManager over QRTR; wire it into a netifd protocol handler |
@@ -58,6 +79,8 @@ Turn a Xiaomi Mi 10 (global, `umi`) into what is effectively a **4G MiFi**: a he
 | Active | On | Connected | Awake, small cores only |
 
 Policy settings:
+- **First, a port of Android's `kona` post-boot power script:** turn the deep sleep states back on (`sleep_disabled=0`), the CPU frequency governors, the L3/DDR memory-latency and bus scaling governors, and UFS clock gating.
+- Suspend works the way Android's does: a loop on `/sys/power/wakeup_count` plus kernel wakelocks.
 - LTE only, VoLTE/IMS off, big CPU cores offline.
 - Wi-Fi profiles: eco (2.4 GHz, 20 MHz) and performance (5 GHz, 80 MHz).
 - Turn off periodic wake-ups: procd's watchdog ping, NTP polling, and periodic LuCI/rpcd timers.
@@ -66,9 +89,11 @@ Policy settings:
 ## Phases
 
 ### Phase 0 — Safety and baseline
-- Confirm that `fastboot boot` works by booting the phone's own boot image that way.
-- Get the partition list. Back up every partition with `adb root` + `dd`, above all `mdm1m9kefs1-3`, `modemst1/2`, `fsg`, `fsc` and `persist` (IMEI and calibration; losing them can't be undone).
-- Get the kernel config (`/proc/config.gz`), the stock `boot` image, and copies of `vendor`, `system` and the firmware.
+- ~~Confirm that `fastboot boot` works.~~ Done.
+- ~~Get the partition list and the kernel config.~~ Done (see the facts above).
+- ~~Get the stock `boot` image.~~ Done.
+- **Back up every partition except `userdata` and `super`** (`super` can be reinstalled from the LineageOS zip), above all `mdm1m9kefs*`, `modemst1/2`, `fsg`, `fsc` and `persist` (IMEI and calibration; losing them can't be undone).
+- Copy `vendor`, `system` and the firmware.
 - Record the operator's APN and the LTE bands in use.
 - Battery baseline under LineageOS (same kernel, so it isolates what removing Android's userspace gains), as %/hour:
   - **(A)** hotspot on, no clients
@@ -85,9 +110,9 @@ Policy settings:
 
 **Exit:** SSH into OpenWrt on the phone.
 
-### Phase 2 — Our own kernel build
-- Build `lineage-23.2` @ `71b13e62f057` with the `kona` defconfig, the Xiaomi fragments and an OpenWrt fragment (whatever Phase 1 showed was missing, plus the firewall choice).
-- `qcacld` and the other modules go into the rootfs.
+### Phase 2 — Our own kernel build (deferred until something needs it)
+- The stock kernel binary already covers the PoC: the Wi-Fi and modem drivers are built in, and so are NAT, bridging and the USB gadget.
+- Build `lineage-23.2` @ `71b13e62f057` (`kona-perf_defconfig` + `debugfs.config` + `xiaomi/sm8250-common.config` + our fragment) only when we need something else: devtmpfs, nftables, or stripping drivers for power or size.
 
 **Exit:** reproducible kernel build, with Phase 1 still passing.
 
