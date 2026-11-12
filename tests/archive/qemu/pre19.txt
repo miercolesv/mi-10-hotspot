@@ -1,0 +1,7 @@
+for i in $(seq 120); do dmesg | grep -q "mi10: boot finished" && break; sleep 1; done; echo WAITED=$i; sleep 3
+echo T1; uci show mi10wifi | sed 's/key=.*/key=<set>/'; ls -l /etc/config/mi10wifi
+echo T2; ubus call service list '{"name":"mi10-wifi","verbose":true}' | grep -E '"/etc/config/mi10wifi"|config.change|"mi10wifi"' | tr -d '\t'
+ip link set eth0 down; ip link set eth0 name wlan0; ip link set wlan0 up; sleep 6; echo T3; ifstatus lan | jsonfilter -e '@.up'
+ifdown lan; sleep 2; echo T4-down; ifstatus lan | jsonfilter -e '@.up'
+mkdir -p /tmp/stub; printf '#!/bin/sh\necho state=ENABLED\n' > /tmp/stub/hostapd_cli; chmod +x /tmp/stub/hostapd_cli; sed -n '/^ensure_lan()/,/^}/p' /usr/libexec/mi10/wifi-up > /tmp/el.sh; (PATH=/tmp/stub:$PATH; . /lib/mi10/functions.sh; . /tmp/el.sh; ensure_lan); echo T5; ifstatus lan | jsonfilter -e '@.up'; dmesg | grep 'mi10: wifi: lan' | tail -2
+ip addr add 10.0.2.15/24 dev wlan0; sleep 2; ip -4 -br addr show wlan0

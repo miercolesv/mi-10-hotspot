@@ -1,0 +1,5 @@
+for i in $(seq 90); do dmesg | grep -q "boot finished" && break; sleep 1; done; echo WAITED=$i
+ls /etc/rc.d | grep -E "display|panel" | tr '\n' ' '; echo
+COLS=41 ROWS=20 mi10-status
+mi10-screen -o /tmp/s.ppm -W 1080 -H 2340 /usr/sbin/mi10-status; echo SCREEN_EXIT=$?; head -c 20 /tmp/s.ppm | head -2 | tr '\n' ' '; echo; ls -l /tmp/s.ppm | awk '{print $5}'
+logread | grep -iE "mi10-screen|dri/card0" | grep -v owrt | tail -3

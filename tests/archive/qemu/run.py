@@ -1,0 +1,26 @@
+import subprocess, sys, time, os, select
+S, cmdfile = sys.argv[1], sys.argv[2]
+k=S+'/build/ib-bin/openwrt-25.12.6-mi10-armsr-armv8-generic-kernel.bin'
+rd=S+'/qemu/initramfs.cpio'
+p=subprocess.Popen(['qemu-system-aarch64','-M','virt','-cpu','cortex-a57','-m','512','-smp','2','-nographic','-no-reboot',
+    '-kernel',k,'-initrd',rd,'-append','panic=-1 console=ttyAMA0 androidboot.serialno=TESTSERIAL123','-nic','none'],
+    stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+buf=b''; log=open(S+'/qemu/console.log','wb')
+def read_until(pat, timeout):
+    global buf
+    end=time.time()+timeout
+    while time.time()<end:
+        r,_,_=select.select([p.stdout],[],[],0.5)
+        if r:
+            c=os.read(p.stdout.fileno(),65536)
+            if not c: return False
+            buf+=c; log.write(c); log.flush()
+            if pat in buf: buf=b''; return True
+    return False
+print('booted:', read_until(b'Please press Enter to activate this console',240))
+p.stdin.write(b"\n"); p.stdin.flush(); read_until(b'# ',20)
+for c in open(cmdfile).read().splitlines():
+    if not c.strip(): continue
+    p.stdin.write((c+"; echo __END__\n").encode()); p.stdin.flush()
+    read_until(b'__END__\r\n',150)
+p.stdin.write(b"poweroff\n"); p.stdin.flush(); read_until(b'Power down',60); p.kill()

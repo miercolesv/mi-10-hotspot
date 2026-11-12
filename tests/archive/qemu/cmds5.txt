@@ -1,0 +1,4 @@
+for i in $(seq 90); do dmesg | grep -q 'boot finished' && break; sleep 1; done; echo WAITED=$i
+ip link set eth0 up; ip addr add 10.0.2.15/24 dev eth0; iptables -P INPUT ACCEPT 2>/dev/null; sleep 2; ip -br addr show eth0
+ls /etc/rc.d | grep -E 'qrtr|wifi'; ls -l /usr/sbin/qrtr-ns /usr/sbin/qrtr-lookup /etc/dropbear/
+logread | grep -iE 'qrtr' | tail -3; type timeout

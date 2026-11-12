@@ -1,0 +1,1 @@
+sleep 5; echo T7; uci show mi10wifi | sed 's/key=.*/key=<set>/'; logread | grep -E 'mi10-wifi|mi10: wifi|reload|config.change' | grep -v 'owrt:' | tail -8 | cut -c1-170

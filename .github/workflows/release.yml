@@ -1,7 +1,7 @@
 # Build the RAM-boot image and publish it as a GitHub release.
 #
-# Runs when VERSION changes (release v<VERSION>, skipped if it exists) or by
-# hand. The kernel and device tree come from the official LineageOS build
+# Runs on every push and by hand. It releases v<VERSION> once: if that
+# release exists the run stops early, so bump VERSION for a new release. The kernel and device tree come from the official LineageOS build
 # for umi, so nothing from anyone's phone is used. The image has no Wi-Fi
 # password (each phone derives its own and shows it on its screen), no SSH
 # host key and no SSH keys.
@@ -9,8 +9,7 @@ name: Release
 
 on:
   push:
-    paths:
-      - VERSION
+    branches: ["**"]
   workflow_dispatch:
     inputs:
       lineage_build:

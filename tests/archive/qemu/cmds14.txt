@@ -1,0 +1,9 @@
+for i in $(seq 90); do dmesg | grep -q "boot finished\|mi10: running" && break; sleep 1; done; echo WAITED=$i; sleep 8
+dmesg | grep 'mi10:' | tail -20
+logread | grep -E 'procd|mi10-wifi|wifi-up' | grep -iv 'kernel:' | tail -8
+/etc/init.d/mi10-modem enabled && echo MODEM-ENABLED || echo MODEM-DISABLED; /etc/init.d/mi10-wifi enabled && echo WIFI-ENABLED
+/etc/init.d/mi10-modem start; echo modem-start-rc=$?; dmesg | grep 'mi10: modem' | tail -3
+uqmi --help 2>&1 | head -3; ls -l /usr/sbin/mi10-mdm /usr/sbin/tqftpserv; /usr/sbin/mi10-mdm 2>&1 | head -2
+ROWS=40 COLS=60 /usr/sbin/mi10-status
+mi10-diag > /tmp/d.txt 2>&1; echo diag-rc=$?; sed -n '/===== modem/,/===== wifi/p' /tmp/d.txt | head -40
+grep -c '' /tmp/d.txt; grep -iE 'not found|syntax|unexpected' /tmp/d.txt | head

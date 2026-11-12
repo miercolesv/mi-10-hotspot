@@ -1,0 +1,10 @@
+for i in $(seq 120); do dmesg | grep -q "mi10: running: odhcpd" && break; sleep 1; done; echo WAITED=$i; sleep 5
+ubus call network get_proto_handlers | grep -A3 mi10lte | head -5
+uci show network.wan; cat /etc/mi10/modem.conf
+ifstatus wan | grep -E '"(up|pending|proto)"'
+ps w | grep -E 'lte-connect' | grep -v grep
+ip link help rmnet 2>&1 | head -8
+ip link add wwan0 type dummy; ip link set wwan0 up; IP=10.20.30.41 PREFIX=29 DNS1=8.8.4.4 DNS2=1.0.0.1 MTU=1430 /usr/libexec/mi10/lte-up wan wwan0; sleep 3; ifstatus wan | grep -E '"(up|l3_device)"|"address"|"nexthop"|8.8.4.4' | tr -d '\t'
+ip -4 route; cat /tmp/resolv.conf.d/resolv.conf.auto
+iptables -t nat -S | grep -i -E 'masq|zone_wan_postrouting' | head -5; iptables -S FORWARD | head -5
+ROWS=40 COLS=41 /usr/sbin/mi10-status | head -9

@@ -1,0 +1,4 @@
+for i in $(seq 90); do pidof netifd >/dev/null && pidof uhttpd >/dev/null && break; sleep 1; done; sleep 5; echo WAITED=$i
+for p in netifd uhttpd odhcpd dnsmasq dropbear rpcd logd ubusd; do pidof $p >/dev/null && echo UP:$p || echo DOWN:$p; done
+netstat -ltn 2>/dev/null | grep -E ':(22|53|80) '
+logread | grep -iE 'crash|segfault|error|fail' | grep -v mi10-usb | tail -15

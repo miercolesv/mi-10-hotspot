@@ -1,0 +1,2 @@
+for i in $(seq 90); do dmesg | grep -q "boot finished" && break; sleep 1; done; echo WAITED=$i
+S0=$(date +%s); mi10-diag > /tmp/d.txt 2>&1; echo DIAG_EXIT=$? SECONDS=$(( $(date +%s) - S0 )); sed -n "/qrtr name service/,/=====/p" /tmp/d.txt

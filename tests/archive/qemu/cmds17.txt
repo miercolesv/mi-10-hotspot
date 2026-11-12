@@ -1,0 +1,5 @@
+for i in $(seq 120); do dmesg | grep -q "mi10: running: odhcpd" && break; sleep 1; done; echo WAITED=$i; sleep 5
+ip link set eth0 down; ip link set eth0 name wwan0; ip link set wwan0 up; IP=10.20.30.41 PREFIX=29 DNS1=8.8.4.4 DNS2=1.0.0.1 MTU=1430 /usr/libexec/mi10/lte-up wan wwan0; echo hook-rc=$?; sleep 4
+ifstatus wan | grep -E '"(up|l3_device)"|"address"|"target"|8.8.4.4' | tr -d '\t'
+ip -4 route; ip -4 addr show wwan0 | grep inet; cat /tmp/resolv.conf.d/resolv.conf.auto; ip link show wwan0 | grep -o 'mtu [0-9]*'
+ROWS=40 COLS=41 /usr/sbin/mi10-status | sed -n 7,8p

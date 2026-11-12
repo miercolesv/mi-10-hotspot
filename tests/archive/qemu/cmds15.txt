@@ -1,0 +1,4 @@
+for i in $(seq 120); do dmesg | grep -q "mi10: running: odhcpd" && break; sleep 1; done; echo WAITED=$i
+time mi10-diag > /tmp/d.txt 2>&1; echo diag-rc=$?
+sed -n '/===== modem/,/===== wifi/p' /tmp/d.txt
+grep -iE 'not found|syntax|unexpected|unrecognized' /tmp/d.txt | head

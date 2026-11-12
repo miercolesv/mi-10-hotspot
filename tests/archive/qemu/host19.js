@@ -1,0 +1,42 @@
+const { chromium } = require('playwright');
+const out = process.argv[2];
+(async () => {
+  const b = await chromium.launch();
+  const pg = await b.newPage({ viewport: { width: 1100, height: 900 } });
+  const errors = [];
+  pg.on('pageerror', e => errors.push(String(e)));
+  pg.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await pg.goto('http://127.0.0.1:8080/cgi-bin/luci/', { timeout: 60000 });
+  await pg.fill('input[name=luci_username]', 'root');
+  await pg.click('button.cbi-button-positive, button[type=submit], input[type=submit]');
+  await pg.waitForLoadState('networkidle');
+  await pg.goto('http://127.0.0.1:8080/cgi-bin/luci/admin/network/mi10-wifi', { timeout: 60000 });
+  await pg.waitForSelector('input[id$="ap.ssid"]', { timeout: 30000 });
+  console.log('menu entries:', await pg.locator('a[href$="admin/network/mi10-wifi"]').count());
+  console.log('menu titles under network:', (await pg.locator('a[href*="admin/network/"]').allInnerTexts()).join('|'));
+  console.log('ssid:', await pg.inputValue('input[id$="ap.ssid"]'));
+  await pg.screenshot({ path: out + '/luci-wifi-before.png', fullPage: true });
+  await pg.fill('input[id$="ap.ssid"]', 'Test Net');
+  await pg.selectOption('select[id$="ap.band"]', '5g');
+  await pg.waitForTimeout(500);
+  await pg.selectOption('select[id$="ap.channel_5g"]', '44');
+  await pg.fill('input[id$="ap.country"]', 'ie');
+  await pg.locator('.cbi-page-actions').getByText('Save & Apply', { exact: true }).first().click();
+  await pg.waitForTimeout(1500);
+  console.log('invalid country flagged:', (await pg.content()).includes('Two capital letters'));
+  await pg.screenshot({ path: out + '/luci-wifi-invalid.png', fullPage: true });
+  const modal = pg.locator('#modal_overlay .modal');
+  if (await modal.count()) {
+    console.log('modal:', (await modal.innerText()).replace(/\s+/g, ' '));
+    const btn = modal.locator('button, .btn');
+    if (await btn.count()) await btn.first().click();
+    await pg.waitForTimeout(500);
+  }
+  await pg.fill('input[id$="ap.country"]', 'XX');
+  await pg.waitForTimeout(300);
+  await pg.locator('.cbi-page-actions').getByText('Save & Apply', { exact: true }).first().click();
+  await pg.waitForTimeout(12000);
+  await pg.screenshot({ path: out + '/luci-wifi-after.png', fullPage: true });
+  console.log('page errors:', JSON.stringify(errors));
+  await b.close();
+})().catch(e => { console.log('FAIL', e.message); process.exit(1); });

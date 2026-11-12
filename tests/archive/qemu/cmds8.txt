@@ -1,0 +1,2 @@
+for i in $(seq 90); do dmesg | grep -q "boot finished" && break; sleep 1; done; echo WAITED=$i
+dropbearkey -y -f /etc/dropbear/dropbear_ed25519_host_key 2>&1 | grep -E "^(ssh-ed25519|Fingerprint)"

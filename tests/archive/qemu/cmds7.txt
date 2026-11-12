@@ -1,0 +1,3 @@
+for i in $(seq 90); do dmesg | grep -q 'boot finished' && break; sleep 1; done; echo WAITED=$i
+ip link set eth0 up; ip addr add 10.0.2.15/24 dev eth0; sleep 2; ip -br addr show eth0 | cut -c1-60
+pidof dropbear; netstat -ltn | grep ':22 '; logread | grep -i dropbear | tail -5

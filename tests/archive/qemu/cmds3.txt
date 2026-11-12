@@ -1,0 +1,6 @@
+for i in $(seq 90); do pidof uhttpd >/dev/null && dmesg | grep -q 'boot finished' && break; sleep 1; done; sleep 10; echo WAITED=$i
+dmesg | grep -E ' mi10: ' | cut -c1-110
+echo OWRT_LINES=$(dmesg | grep -c ' owrt: ') TOTAL_LINES=$(dmesg | wc -l); sleep 10; echo OWRT_LINES_10S_LATER=$(dmesg | grep -c ' owrt: ')
+dmesg | grep ' owrt: ' | cut -c1-130 | tail -8
+uci show network.usb | tr '\n' ' '; echo; uci show firewall.@zone[0].network; uci get network.lan.ipaddr
+netstat -ltn | grep -E ':(22|53|80) ' | wc -l

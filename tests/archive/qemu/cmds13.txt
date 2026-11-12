@@ -1,0 +1,4 @@
+for i in $(seq 90); do dmesg | grep -q "boot finished" && break; sleep 1; done; echo WAITED=$i
+ip link set eth0 down; ip link set eth0 name wlan0; ip link set wlan0 up; sleep 15; echo RENAMED
+ls /var/etc/; for f in /var/etc/dnsmasq.conf*; do echo "== $f"; grep -E "dhcp-range|^interface|except|listen" $f; done
+netstat -lun | grep ':67 '; logread | grep -E 'dnsmasq.*(DHCP|dhcp|wlan0|78\.)' | tail -5

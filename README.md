@@ -8,6 +8,12 @@ A stripped-down OS that turns a Xiaomi Mi 10 (umi) into a 4G hotspot: OpenWrt us
 - LTE mobile data from the SDX55 modem, shared to Wi-Fi and USB with NAT. It starts at boot and reconnects on its own.
 - Next: battery tuning (Phase 5), then packaging (Phase 6). See `PLAN.md`.
 
+## Documentation
+- [User guide](docs/guide.md): booting, the status screen, Wi-Fi, USB, LuCI, APN, troubleshooting
+- [How it works](docs/architecture.md): boot, Wi-Fi, modem, mobile data, safety rules
+- [Building, testing, releasing](docs/building.md)
+- [Plan and device facts](PLAN.md), and bring-up logs per phase: [1](docs/phase1.md), [3](docs/phase3.md), [4](docs/phase4.md)
+
 ## Use a release
 Download `mi10-openwrt-boot.img` from Releases. You need an unlocked bootloader.
 ```

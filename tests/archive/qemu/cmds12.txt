@@ -1,0 +1,4 @@
+for i in $(seq 90); do dmesg | grep -q "boot finished" && break; sleep 1; done; echo WAITED=$i
+uci show network.lan | tr '\n' ' '; echo; ifstatus lan | grep -E '"(up|available)"'
+ip link set eth0 down; ip link set eth0 name wlan0; ip link set wlan0 up; sleep 8; ip -4 -br addr show wlan0
+ifstatus lan | grep -E '"(up|l3_device)"'; sleep 4; grep -E "dhcp-range|interface=" /var/etc/dnsmasq.conf.* | head

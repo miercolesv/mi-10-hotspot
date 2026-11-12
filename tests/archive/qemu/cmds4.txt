@@ -1,0 +1,7 @@
+for i in $(seq 90); do dmesg | grep -q 'boot finished' && break; sleep 1; done; echo WAITED=$i
+ls /etc/rc.d | grep -E 'mi10|wpad' | tr '\n' ' '; echo
+cat /etc/mi10/wifi.conf | sed 's/PSK=.*/PSK=<set>/'; ls -l /etc/mi10/wifi.conf /lib/firmware/wlan/qca_cld/
+hostapd -v 2>&1 | head -1; iw --version
+/etc/init.d/mi10-wifi start; echo WIFI_EXIT=$?; dmesg | grep 'mi10: wifi' | cut -c1-120
+/etc/init.d/mi10-wifi enabled && echo WIFI_ENABLED || echo WIFI_DISABLED
+mi10-powerlog start 1; sleep 3; mi10-powerlog stop; head -3 /tmp/powerlog.csv
