@@ -1,134 +1,149 @@
-# Mi 10 5G Hotspot OS — Plan
+# Mi 10 Hotspot OS — Plan (rev 2: battery first)
 
 ## Goal
 
-A single-purpose appliance: the Xiaomi Mi 10 (`umi`) boots a minimal **mainline Linux** (no Android), brings up the 5G modem, and shares the connection over Wi-Fi and USB-C. Headless, always on, always plugged in.
+Turn a Xiaomi Mi 10 (global, `umi`) into what is effectively a **4G MiFi**: a headless device that shares mobile data over Wi-Fi (and USB-C later), built for the **longest possible battery life**. No Android framework.
 
-**Out of scope:** calls, audio, camera, GPU, sensors, Bluetooth, a display UI, and app support of any kind.
+- SIM: a prepaid operator. **LTE only is enough**, so 5G is out of scope.
+- USB tethering: wanted, but not essential.
+- **Success metric:** hours of hotspot runtime on one charge in the standard test profiles (Phase 0), compared with stock Android on the same phone.
 
-## Hardware that matters
+## Where the battery goes, and what the OS controls
 
-| Block | Part | Bus | Mainline status |
+- **The radios (LTE modem and Wi-Fi access point) use most of the power.** Their firmware is the same whatever OS runs on top, so they set the ceiling.
+- The OS controls two things:
+  1. **Whether the processor, memory and internal links sleep between packets.** This is kernel power management.
+  2. **Policy:** Wi-Fi off when nobody is connected, LTE only, VoLTE/IMS off, only the small CPU cores, and no background wake-ups.
+- (2) is where removing Android pays off. For (1), Qualcomm's vendor kernel is far ahead of mainline on this chip. On mainline, the SDX55 modem **does not survive system suspend**: on the Poco F3 port (same chip and modem), a reboot is the only fix. For a battery device that rules mainline out as the main path.
+
+## Approach: vendor kernel + tiny Linux userspace
+
+This is how commercial hotspots are built: Qualcomm's kernel plus a minimal embedded Linux userspace. No Android init, framework, Java or HALs.
+
+- **Kernel:** the LineageOS SM8250 kernel (4.19, maintained branches up to `lineage-24.0`, `kona` defconfig plus Xiaomi fragments). Stripped to what the hotspot needs.
+- **Userspace:** Buildroot, BusyBox init, read-only squashfs. It is a firmware image, not a distro.
+- **Mainline:** parked (see the end of this file).
+
+## Hardware (Mi 10 global)
+
+| Block | Part | Vendor-kernel driver | Use |
 |---|---|---|---|
-| SoC | Snapdragon 865 (SM8250) | – | Well supported upstream (RB5, Sony and Xiaomi tablets). No `umi` DTS upstream, so we write one. |
-| Modem | **SDX55M**, external and flashless | PCIe2 + MHI, 4 GPIOs, PMX55 PMIC on SPMI | **Not upstream.** Reverse-engineered and working on Poco F3 (same SoC and modem) with out-of-tree patches. |
-| Wi-Fi | QCA6390 (Wi-Fi 6) | PCIe0, `ath11k` | Upstream, and AP mode is supported. Needs the board data file from the vendor firmware. |
-| USB-C | dwc3 + PM8150B Type-C | – | Upstream. Device (gadget) mode works. |
-| Charger / fuel gauge | PM8150B | SPMI | **Uncertain.** Control over charging current and a charge limit may not exist on mainline. |
-| Display | AMOLED panel | DSI | Not needed. We only need to make sure it is **off**. |
+| Modem | SDX55, external and flashless | `esoc` (mdm-4x) + MHI + `mhi_netdev`/`rmnet` | LTE data |
+| Wi-Fi | QCA6390 | `cnss2` + `qcacld-3.0` (in-tree) | Access point |
+| Charger / fuel gauge | PM8150B | `qpnp-smb5` + `qpnp-qg` | Charging, battery %, charge limit |
+| USB-C | dwc3 + PD | gadget (NCM) | SSH for debugging, later USB tethering |
+| Display | AMOLED | `msm_drm` | Kept **off** (a status screen on button press is an option for later) |
+| Never loaded | ADSP, CDSP, SLPI, GPU, camera, audio, BT, NFC, haptics | – | Must confirm that none of them boot by themselves |
 
-The rows for the modem pins (GPIO 56/57/3/1), the PMIC address (SPMI SID 8) and the PCIe2 layout come from the **Poco F3**. They are *assumptions* for the Mi 10 until checked against the stock `umi` device tree.
-
-## Target architecture
+## Architecture
 
 ```
- SIM ─ SDX55 ──PCIe/MHI──► mhi_net + rmnet (wwan0) ──nftables NAT──► br-lan ─┬─► wlan0  (hostapd, QCA6390)
-          ▲                                                                   └─► usb0   (USB NCM gadget)
-          │
-   sahara loader ─ EFS server ─ tqftpserv        hotspotd (QMI supervisor) · dnsmasq · IPv6 relay · dropbear · watchdog
+ SIM ─ SDX55 ─PCIe/MHI─► rmnet (wwan0) ─nftables NAT─► br-lan ─┬─► wlan0 (hostapd, qcacld)
+         ▲                                                     └─► usb0  (NCM gadget, later)
+         │
+   modem boot helpers ─ tftp ─ qmicli/hotspotd         powerd · dnsmasq · IPv6 relay · dropbear
 ```
 
-**Boot chain:** stock XBL/ABL stay untouched, so fastboot always works for recovery. The `boot` partition holds an Android boot image containing the mainline kernel, the `umi` DTB and a small initramfs. The root filesystem lives on `userdata`: a read-only squashfs with a tmpfs overlay, plus a small read-write partition for config.
+**Boot:** the stock XBL/ABL bootloaders are never touched, so fastboot always works. `boot` holds the vendor kernel plus the `umi` DTB. The root filesystem is a read-only squashfs on `userdata`, with a small read-write config partition.
 
-**Userspace (complete list):** init (OpenRC or BusyBox), the modem bring-up helpers (Sahara image loader, EFS/NV server, `tqftpserv`), `libqmi`/`qmicli`, a supervisor (`hotspotd`), `hostapd`, `dnsmasq`, an IPv6 relay (`odhcpd` or `radvd` + `ndppd`), `nftables`, `dropbear`, and an optional tiny status page.
+## Power design (MiFi behaviour)
 
-## Key decisions (recommended)
+| State | Wi-Fi | Modem | System |
+|---|---|---|---|
+| **Standby** (no clients for N min, default 10) | AP **off** | LTE attached, radio idle | Suspended. Wakes on the power button or a USB plug-in. |
+| **Idle** (clients connected, no traffic) | AP beaconing, with qcacld power saving / wake-on-WLAN if available | Radio idle | Suspended between packets |
+| **Active** | On | Connected | Awake, small cores only |
 
-1. **Mainline kernel, not the downstream Xiaomi 4.19.** The downstream modem path depends on `mdm_helper` and other Android vendor binaries built against Android's C library. Running them outside Android means dragging Android userspace back in. On mainline, the Poco F3 work already shows the modem reaching mission mode with live LTE data, using only Linux-native drivers and small helpers.
-2. **Build on postmarketOS (Alpine) tooling, with UI set to "none".** It already packages an SM8250 mainline kernel and the Qualcomm helpers (`tqftpserv`, `libqmi`, the QRTR tools), and `pmbootstrap` handles boot images and flashing. The result is already small. Moving to Buildroot is only worth it in Phase 5 if we want the smallest possible immutable image.
-3. **A small QMI supervisor instead of ModemManager.** It avoids dbus and glib and the behaviour is predictable. Its job: connect, watch the link, reconnect, reset the modem when needed, and reboot as a last resort. ModemManager stays available as a fallback if handling SIM PINs or multiple bearers gets complicated.
-4. **Never suspend.** A hotspot has to stay online. On the Poco F3, mainline `s2idle` breaks the SDX55's PCIe link and only a reboot recovers it. We save power instead by capping CPU frequency and taking big cores offline.
-5. **Read-only root filesystem.** The device should survive having its power pulled. Config lives on a separate small partition.
+Policy settings:
+- LTE-only mode, and VoLTE/IMS registration off (it keeps up its own keep-alive traffic).
+- The 4 small Cortex-A55 cores only; the big cores are taken offline.
+- Two Wi-Fi profiles: **eco** (2.4 GHz, 20 MHz, lower TX power) and **performance** (5 GHz, 80 MHz). Tune the DTIM interval.
+- No periodic userspace wake-ups. Time is synced once per connection. Kernel autosleep is on.
+- When plugged in: a charge limit (for example 80 %) through the `smb5` sysfs settings (the exact setting still has to be checked).
+
+## Userspace (complete list)
+
+- BusyBox init + mdev, dropbear.
+- **Modem bring-up, in two stages:**
+  - **Stage 1:** Qualcomm's own helpers (`mdm_helper`, `ks`, `tftp_server`). They run directly through Android's dynamic linker, from read-only copies of the stock vendor and system images. Android itself never runs: no init, no framework. This mirrors how the Poco F3 project first ran `ks`.
+  - **Stage 2:** replace them with open tools (the Sahara and EFS servers from the Poco F3 reverse-engineering work, plus `tqftpserv`), so no Android code runs at all.
+- `qmicli` (libqmi over QRTR) plus **hotspotd**: connect with the operator's APN, watch the link, reconnect, reset the modem as a last resort.
+- `hostapd` (upstream, nl80211) and the tuned `WCNSS_qcom_cfg.ini`.
+- `dnsmasq`, `nftables`, an IPv6 relay.
+- **powerd:** autosleep, Wi-Fi off when idle, buttons, charge limit, thermal limits.
 
 ## Phases
 
-### Phase 0 — Prep and safety (nothing is flashed until this is done)
-- Unlock the bootloader (Xiaomi enforces a waiting period).
-- **Back up every partition**, above all the irreplaceable ones: `mdm1m9kefs1-3` (modem NV data: IMEI and calibration), `modemst1/2`, `fsg`, `fsc` and `persist`. If these are lost, the modem loses its identity for good.
-- Extract the firmware: the SDX55 images (`sbl1`, `tz`, `qdsp6sw` and others), the QCA6390 Wi-Fi firmware and board data, and the carrier configs (`mcfg_hw/sw`). These files are proprietary, so the repo stores scripts to extract them, never the files.
-- Pull the stock `umi` device tree (from the kernel source or the DTB on the phone). Use it to confirm the modem GPIOs, the PMX55 SPMI address, the PCIe pins, the regulators and the keys.
-- Check whether the partition layout is A-only (assumption: yes, since it has a recovery partition), the boot image header version, and whether `vbmeta` has to be disabled.
-- Baseline under stock MIUI: does 5G register with your SIM, and on which bands? Record speed, temperature and power draw for later comparison.
+### Phase 0 — Safety and baseline
+- Unlock the bootloader. **Back up every partition**, above all the modem NV partitions (`mdm1m9kefs1-3`, `modemst1/2`, `fsg`, `fsc`, `persist`). If they're lost, the IMEI and calibration are gone for good.
+- Keep the stock `vendor` and `system` images for the Stage 1 helpers, the firmware and the carrier configs. They are proprietary: the repo stores scripts that extract them, never the files.
+- Under stock MIUI, record the operator's APN and the LTE bands in use.
+- **Battery baseline under stock MIUI.** Same SIM, same spot, a full rundown for each profile, recording %/hour:
+  - **(A)** hotspot on, no clients
+  - **(B)** one idle client
+  - **(C)** one client with a steady modest load
+  - **(D)** screen off, airplane mode (the standby floor)
 
-**Exit:** verified backups stored off the phone, a firmware bundle, and a hardware facts sheet for `umi`.
+**Exit:** backups stored off the phone, and the baseline table. **These are the numbers to beat.**
 
-### Phase 1 — Boot mainline headless
-- Minimal `sm8250-xiaomi-umi.dts`: CPUs, memory, UFS, USB in device mode, PMIC keys, watchdog, ramoops. Display disabled, and the panel confirmed dark.
-- USB NCM gadget, DHCP to the laptop, SSH in. Kernel logs that survive a crash through pstore and ramoops (there is no UART).
+### Phase 1 — Vendor kernel, minimal userspace
+- Build the LineageOS SM8250 kernel for `umi`, and a Buildroot rootfs with SSH over the USB NCM gadget. Panel off, and pstore/ramoops for crash logs.
+- Prove that suspend and resume work (woken by the power button), and measure the drain while suspended using the fuel gauge.
 
-**Exit:** SSH over USB, 24 hours uptime, panel dark, logs survive a reboot.
+**Exit:** suspend drain close to baseline (D).
 
-### Phase 2 — Wi-Fi access point (separate from the modem)
-- Bring up `ath11k` on QCA6390: firmware plus the converted `board-2.bin`.
-- `hostapd` on 5 GHz at 80 MHz, WPA2 and WPA3-SAE, 802.11ax if AP mode allows it, and the correct regulatory country.
-- Test the uplink by **sharing the laptop's internet over USB**. That way Wi-Fi gets proven while the modem doesn't exist yet.
+### Phase 2 — LTE modem
+- Boot the modem through `esoc` with the Stage 1 helpers. QMI over QRTR with `qmicli`. operator's APN, LTE only, IMS off, `rmnet` data.
+- Check that the connection survives suspend, and that incoming data wakes the system.
 
-**Exit:** several clients connected, `iperf3` numbers recorded, 24 hours stable.
+**Exit:** 24 hours of data with suspend enabled.
 
-### Phase 3 — 5G modem (the main body of work and the main unknown)
-- Port the Poco F3 SDX55 patch set to the `umi` DTS:
-  - the full set of modem-boot MHI channels (SAHARA, BL, EFS, DIAG, QMI, IPCR, IP_HW0)
-  - the bandwidth-scaling handshake
-  - letting MHI power-up finish while the modem is still in its bootloader stage (SBL)
-  - restoring the PCI BARs after the link is retrained
-  - the SPMI warm-reset driver for the PMX55
-  - the modem-control GPIO driver (raise `ap2mdm_status` 150 ms after reset)
-  - disabling the SLPI sensor DSP (its crashes take the modem down)
-- Userspace bring-up, in this order: `tqftpserv` on QRTR instance 3, then the Sahara and EFS servers, then `mhi_pci_generic` → images loaded → mission mode → `/dev/wwan0qmi0`.
-- QMI data: the raw-IP/QMAP data format, start the data session, `rmnet` on top of `mhi_hwip0`, IPv4 first, then IPv6.
-- Get LTE working first, then 5G (NSA, then SA if the carrier offers it). Set band and mode preferences over QMI.
+### Phase 3 — Wi-Fi access point
+- `qcacld-3.0` + firmware + ini, and `hostapd`.
+- **Key unknown:** can the system suspend while clients are connected (wake-on-WLAN in AP mode), and does qcacld's power saving for an AP with no clients ("Green AP") work?
 
-**Exit:** a public IP on `wwan0`, 5G NR registration confirmed, and a 24-hour soak test including forced reconnects and modem resets.
+**Exit:** a client stays connected across suspend cycles, with drain measured for profiles A and B.
 
-### Phase 4 — Hotspot glue
-- NAT through `nftables`, `dnsmasq` for DHCP and DNS, IPv6 by sharing or relaying the carrier's /64, and both `wlan0` and `usb0` bridged into `br-lan`.
-- `hotspotd`, with escalating recovery: reconnect → modem reset through sysfs → reboot. The hardware watchdog is fed only while the system is healthy.
-- A single config file: SSID, passphrase, APN, band and mode preferences, Wi-Fi channel and country.
-- The physical buttons mean something, for example: long press = reboot, vol+ = toggle Wi-Fi.
-- Optional status page: signal, connection type (RAT), band, data used, clients, battery, temperatures.
+### Phase 4 — Hotspot glue and MiFi behaviour
+- NAT, DHCP/DNS, IPv6, hotspotd, Wi-Fi off when idle, buttons, the charge limit.
+- USB tethering over NCM. Optional: read the operator SMS/USSD (balance, bundle expiry) over QMI.
 
-**Exit:** cold boot to working hotspot with no manual steps, with a measured time-to-online.
+**Exit:** cold boot to working hotspot with no manual steps.
 
-### Phase 5 — Harden and strip down
-- Cut the kernel config down to what is needed. Replace the Python helpers with small C programs (the Sahara and EFS servers).
-- **Thermal policy:** kernel thermal zones and CPU caps, plus throttling the modem's throughput if it overheats.
-- **Battery for 24/7 use:** a charge limit (about 60–80 %) if the charger can be controlled. If it can't, decide on a mitigation (see Risks).
-- Read-only root and tests that pull the power mid-run.
-- Measure image size, boot time, idle and loaded power draw, and temperature at sustained 5G throughput.
+### Phase 5 — Power tuning loop
+- Measure → tune → compare with the baseline for each profile.
+- Stage 2: replace the Qualcomm helpers with the open tools.
 
-**Exit:** a 7-day soak test with no manual intervention.
+**Exit:** better than the baseline on A, B and C, with the numbers reported.
 
-### Phase 6 — Packaging
-- A reproducible build from this repo: kernel patch series, config, DTS, rootfs recipe, and a firmware extraction script that reads from **your own** backup.
-- A flashing script and a written recovery procedure (fastboot plus the stored backups).
-
-## Proposed repo layout
-```
-kernel/     patches/ (series on a pinned stable tag), configs/umi-hotspot.config, dts/
-firmware/   extract scripts only (no blobs committed)
-rootfs/     pmbootstrap device/kernel packages, or a Buildroot external tree later
-overlay/    hostapd, dnsmasq, nftables, init scripts, default config
-tools/      sahara loader, EFS server, hotspotd
-docs/       hardware facts sheet, bring-up log, recovery guide
-```
+### Phase 6 — Harden and package
+- Read-only root, hardware watchdog, a 7-day test.
+- Reproducible build, flashing and recovery scripts.
 
 ## Risks
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| SDX55 bring-up on `umi` differs from the Poco F3 (GPIOs, PMIC address, image IDs, timing) | Medium | High | Phase 0 facts sheet; port step by step with MHI and BL-channel logs; the Poco F3 log is the reference |
-| 5G NR doesn't work on mainline even though LTE does (missing carrier MBN configs, QMI policy) | Medium | High | Serve the stock `mcfg` files through TFTP and compare with the Android baseline; agree in advance whether LTE-only is acceptable |
-| No charge control on mainline, so a battery left at 100 % for months swells | Medium | High (safety) | Charger driver work; otherwise a smart plug that cycles power or a hardware workaround. Monitor temperature and voltage. **Treat as a must-fix before leaving it unattended.** |
-| Limits of QCA6390 AP mode (number of clients, HE, DFS, throughput below Android's) | Medium | Medium | Measure in Phase 2; fall back to 802.11ac with 80 MHz on a non-DFS channel |
-| Thermals: no Android thermal engine | Medium | Medium | Kernel thermal zones, CPU caps, modem throttling, passive airflow |
-| Out-of-tree modem patches drift as the kernel moves | High | Low | Pin a stable kernel; only rebase on purpose |
-| Bricking or losing NV/IMEI | Low | Very high | Phase 0 backups; never write to xbl/abl/modem NV partitions; fastboot stays available |
+| Vendor drivers and helpers expect Android userspace (Android properties, `cnss-daemon`, ini paths, `esoc` waiting for `mdm_helper`) | Medium | Medium | Small shims; Stage 2 open tools |
+| The system can't suspend while the AP has clients, so profiles B and C are dominated by an awake processor | Medium | High | qcacld wake-on-WLAN and AP options; Wi-Fi off when idle; small cores only; report the real numbers |
+| The result doesn't beat stock Android by a meaningful margin | Medium | High | Phase 0 baseline shows this early; Plan B |
+| Old 4.19 kernel | Low | Low | Only LAN-facing services, a firewall, and the carrier side is behind carrier NAT |
+| Losing the NV/IMEI partitions | Low | Very high | Phase 0 backups; never write to the modem NV partitions |
 
 ## Plan B
-If Phase 3 stalls: **headless LineageOS** for `umi`. Strip it to the framework, telephony and Wi-Fi, start the hotspot on boot, and disable everything else. 5G, charging and thermal handling are already solved there. It is much heavier and it is Android, but it can be ready in days. **Not recommended:** the downstream kernel plus Linux userspace running Android vendor blobs, which combines the drawbacks of both approaches.
 
-## Open questions
-1. Which Mi 10 variant (global or China) and which carrier? This decides the 5G bands and the carrier configs.
-2. If 5G isn't reachable on mainline in reasonable time, is a mainline LTE-only hotspot acceptable, or do we switch to Plan B?
-3. USB-C output: Wi-Fi only, or USB tethering to a router or PC as well?
-4. Will it run unattended for weeks on mains power? That makes the charge limit a hard requirement.
+Debloated, headless LineageOS with the same policies wherever Android allows them. It uses the same kernel, so the battery gap with our build is **unknown until measured**: that is why the baseline exists.
+
+## Parked: mainline track
+
+The original rev-1 approach: mainline kernel plus the out-of-tree SDX55 patches from the Poco F3. It's the cleanest stack, but the modem can't survive suspend there, and mainline power management on this chip is behind. Reconsider only if mainline SDX55 suspend and resume get solved.
+
+## Proposed repo layout
+```
+kernel/     defconfig fragment, patches on a pinned LineageOS branch, dts tweaks
+buildroot/  external tree (packages, rootfs overlay, image recipe)
+overlay/    hostapd, dnsmasq, nftables, init scripts, default config
+tools/      hotspotd, powerd, modem bring-up (stage 1 wrapper → stage 2 open tools)
+firmware/   extraction scripts only (no blobs committed)
+docs/       hardware facts, baseline table, bring-up log, recovery guide
+```
