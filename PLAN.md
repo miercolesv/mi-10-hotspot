@@ -174,11 +174,12 @@ Build details:
 ## Plan B
 The LineageOS install already on the phone, debloated and headless, with the same policies wherever Android allows them.
 
-## Proposed repo layout
+## Repo layout
 ```
-kernel/     defconfig fragments, patches on lineage-23.2 @ 71b13e62f057
+kernel/     defconfig fragments, patches on lineage-23.2 @ 71b13e62f057 (when needed)
 openwrt/    ImageBuilder profile: package list, files/ overlay (UCI defaults, init scripts)
-tools/      powerd, modem bring-up wrapper, boot image packing, backup scripts
+src/        our on-device programs, cross-compiled by build.sh (mi10-screen: status display)
+tools/      build, boot image packing, DTB patching, backup and host-side helpers
 firmware/   extraction scripts only (no blobs committed)
 docs/       hardware facts, baseline table, bring-up log, recovery guide
 ```

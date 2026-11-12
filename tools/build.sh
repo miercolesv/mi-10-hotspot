@@ -75,9 +75,12 @@ fetch "$IB_NAME" "$IB_SHA256"
 fetch "$TC_NAME" "$TC_SHA256"
 IB=$WORK/$IB_NAME
 
-step "Building helper programs (qrtr-ns, qrtr-lookup)"
+step "Building helper programs (qrtr-ns, qrtr-lookup, mi10-screen)"
 HELPERS=$WORK/helpers
 mkdir -p "$HELPERS"
+export STAGING_DIR=$WORK/$TC_NAME
+CC=$(echo "$WORK/$TC_NAME"/toolchain-*/bin/aarch64-openwrt-linux-musl-gcc)
+[ -x "$CC" ] || die "cross compiler not found in $WORK/$TC_NAME"
 if [ ! -x "$HELPERS/qrtr-ns" ] || [ "$(cat "$HELPERS/qrtr.commit" 2>/dev/null)" != "$QRTR_COMMIT" ]; then
 	src=$WORK/src/qrtr
 	rm -rf "$src"; mkdir -p "$src"
@@ -85,8 +88,6 @@ if [ ! -x "$HELPERS/qrtr-ns" ] || [ "$(cat "$HELPERS/qrtr.commit" 2>/dev/null)" 
 	git -C "$src" fetch -q --depth 1 "$QRTR_URL" "$QRTR_COMMIT"
 	git -C "$src" checkout -q FETCH_HEAD
 	[ "$(git -C "$src" rev-parse HEAD)" = "$QRTR_COMMIT" ] || die "qrtr: unexpected commit"
-	export STAGING_DIR=$WORK/$TC_NAME
-	CC=$(echo "$WORK/$TC_NAME"/toolchain-*/bin/aarch64-openwrt-linux-musl-gcc)
 	(cd "$src" &&
 		"$CC" -Os -s -static -Wall -Iinclude -o "$HELPERS/qrtr-ns" \
 			src/addr.c src/hash.c src/map.c src/ns.c src/util.c src/waiter.c \
@@ -95,13 +96,21 @@ if [ ! -x "$HELPERS/qrtr-ns" ] || [ "$(cat "$HELPERS/qrtr.commit" 2>/dev/null)" 
 			src/lookup.c lib/logging.c lib/qmi.c lib/qrtr.c) || die "qrtr build failed"
 	echo "$QRTR_COMMIT" > "$HELPERS/qrtr.commit"
 fi
-ls -l "$HELPERS"/qrtr-ns "$HELPERS"/qrtr-lookup | awk '{print $5, $NF}'
+# our own on-device programs (src/), rebuilt when their sources change
+SCREEN_SRC=$ROOT/src/mi10-screen
+stamp=$(cat "$SCREEN_SRC"/*.c "$SCREEN_SRC"/*.h | sha256sum | cut -c1-16)
+if [ ! -x "$HELPERS/mi10-screen" ] || [ "$(cat "$HELPERS/mi10-screen.stamp" 2>/dev/null)" != "$stamp" ]; then
+	"$CC" -Os -s -static -Wall -Wextra -I"$SCREEN_SRC" -o "$HELPERS/mi10-screen" \
+		"$SCREEN_SRC/mi10-screen.c" || die "mi10-screen build failed"
+	echo "$stamp" > "$HELPERS/mi10-screen.stamp"
+fi
+ls -l "$HELPERS"/qrtr-ns "$HELPERS"/qrtr-lookup "$HELPERS"/mi10-screen | awk '{print $5, $NF}'
 
 step "Staging the overlay"
 FILES=$WORK/files
 rm -rf "$FILES"
 cp -a "$ROOT/openwrt/files" "$FILES"
-cp "$HELPERS"/qrtr-ns "$HELPERS"/qrtr-lookup "$FILES/usr/sbin/"
+cp "$HELPERS"/qrtr-ns "$HELPERS"/qrtr-lookup "$HELPERS"/mi10-screen "$FILES/usr/sbin/"
 chmod 0755 "$FILES"/init "$FILES"/etc/init.d/* "$FILES"/usr/sbin/*
 
 # A fixed SSH host key per build directory, so ssh doesn't warn about a
@@ -150,7 +159,7 @@ make -C "$IB" image \
 	PROFILE=generic \
 	PACKAGES="$PKGS" \
 	FILES="$FILES" \
-	DISABLED_SERVICES="mi10-wifi wpad" \
+	DISABLED_SERVICES="mi10-wifi wpad mi10-panel-off" \
 	EXTRA_IMAGE_NAME=mi10 \
 	BIN_DIR="$BIN"
 ROOTFS=$(find "$BIN" -maxdepth 1 -name '*-generic-rootfs.tar.gz' | head -n1)

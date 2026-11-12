@@ -1,0 +1,52 @@
+#!/bin/sh
+# Status text for the phone's screen (run by mi10-screen every few seconds).
+# COLS and ROWS come from mi10-screen. Colour tags: @g @r @y @c @d @w.
+# Keep it cheap: it runs every refresh while the screen is on.
+
+ROWS=${ROWS:-40}
+B=/sys/class/power_supply/battery
+rd() { cat "$1" 2>/dev/null; }
+
+. /etc/openwrt_release 2>/dev/null
+echo "@g Mi 10 hotspot - OpenWrt ${DISTRIB_RELEASE:-?}"
+awk '{ s = int($1); printf "@d up %dh%02dm", s / 3600, (s % 3600) / 60 }' /proc/uptime
+echo "   load $(cut -d' ' -f1 /proc/loadavg)"
+
+# battery
+cap=$(rd $B/capacity); st=$(rd $B/status); t=$(rd $B/temp); ua=$(rd $B/current_now)
+tag=@w; [ "${cap:-100}" -le 15 ] && tag=@r
+printf '%s battery %s%%  %s  %s.%sC  %smA\n' "$tag" "${cap:-?}" "$(echo "$st" | tr 'A-Z' 'a-z')" \
+	"$((${t:-0} / 10))" "$((${t:-0} % 10))" "$((${ua:-0} / 1000))"
+
+# USB link
+if [ "$(rd /sys/class/net/usb0/carrier)" = 1 ]; then
+	echo "@g usb   $(ip -4 -o addr show usb0 2>/dev/null | awk '{print $4}')  connected"
+else
+	echo "@d usb   not connected"
+fi
+
+# Wi-Fi
+if pidof hostapd >/dev/null; then
+	n=$(hostapd_cli -i wlan0 list_sta 2>/dev/null | grep -c ':')
+	ssid=$(sed -n 's/^ssid=//p' /var/run/mi10-hostapd.conf 2>/dev/null)
+	echo "@g wifi  $ssid  $n client(s)"
+elif [ -d /sys/class/net/wlan0 ]; then
+	echo "@y wifi  driver loaded, access point not running"
+elif dmesg | grep -q 'mi10: wifi: .*FAILED'; then
+	echo "@r wifi  failed (see log)"
+elif dmesg | grep -q 'mi10: wifi: loading driver'; then
+	echo "@y wifi  starting..."
+else
+	echo "@d wifi  off"
+fi
+
+echo "@d lte   not set up yet"
+echo
+echo "@c log"
+
+# our own boot/service messages plus driver failures, newest last
+dmesg | grep -E ' mi10: |cnss: fatal|Timed-out|Kernel panic' |
+	grep -vE ' mi10: (link|addr|running|NOT running):' |
+	sed -E 's/^\[ *([0-9]+)\.[0-9]+\] (mi10: )?/\1s /' |
+	tail -n $((ROWS - 9)) |
+	awk '/FAIL|fatal|failed|Timed-out|panic|ERROR/ { print "@r " $0; next } { print "@w " $0 }'

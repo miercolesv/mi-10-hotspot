@@ -32,6 +32,16 @@ This round adds:
 
 The driver config is the stock `WCNSS_qcom_cfg.ini` from LineageOS, unchanged for this first bring-up.
 
+## The screen
+
+The phone's display now shows a live status page, `mi10-display` (see `src/mi10-screen/`):
+- battery, USB link, Wi-Fi state
+- our boot and service log, with failures in red
+
+It refreshes only when something changes. The **power button** toggles the screen, and the volume keys wake it. Brightness and an auto-off timeout can be set in `/etc/mi10/display.conf` (`BRIGHTNESS=30`, `TIMEOUT=0`).
+
+If the screen stays on the boot logo, the display path didn't come up. `logread | grep mi10-screen` (also included in the kernel log copy kept in pstore) says why.
+
 ## 1. Build and boot
 
 ```bash
