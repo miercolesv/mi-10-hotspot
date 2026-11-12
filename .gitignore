@@ -13,3 +13,7 @@ firmware/blobs/
 # bring-up reports may contain device details
 mi10-diag*.txt
 ramoops*.txt
+
+# python bytecode
+__pycache__/
+*.pyc
