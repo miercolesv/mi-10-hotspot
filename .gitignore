@@ -1,0 +1,15 @@
+# build output and downloads
+/build/
+
+# never commit device images, backups or firmware (IMEI, calibration, blobs)
+*.img
+*.img.gz
+*.bin
+*.mbn
+mi10-backup/
+backup/
+firmware/blobs/
+
+# bring-up reports may contain device details
+mi10-diag*.txt
+ramoops*.txt

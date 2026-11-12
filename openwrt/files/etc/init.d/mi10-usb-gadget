@@ -1,0 +1,51 @@
+#!/bin/sh /etc/rc.common
+# USB-C as a network link (CDC NCM) so the phone shows up on the PC as a
+# USB Ethernet adapter. netifd adds the resulting usb0 to br-lan.
+
+START=15
+STOP=90
+
+G=/sys/kernel/config/usb_gadget/mi10
+
+mac_from() {
+	# stable, locally administered MAC derived from a seed string
+	echo "$1" | md5sum | sed 's/^\(..\)\(..\)\(..\)\(..\)\(..\).*/02:\1:\2:\3:\4:\5/'
+}
+
+start() {
+	grep -q ' /sys/kernel/config ' /proc/mounts ||
+		mount -t configfs configfs /sys/kernel/config || return 1
+	[ -d "$G" ] && return 0
+
+	serial=$(sed -n 's/.*androidboot.serialno=\([^ ]*\).*/\1/p' /proc/cmdline)
+	[ -n "$serial" ] || serial=mi10
+
+	mkdir -p "$G/strings/0x409" "$G/configs/c.1/strings/0x409" "$G/functions/ncm.usb0" || return 1
+	echo 0x1d6b > "$G/idVendor"    # Linux Foundation
+	echo 0x0104 > "$G/idProduct"   # Multifunction Composite Gadget
+	echo 0x0100 > "$G/bcdDevice"
+	echo 0x0200 > "$G/bcdUSB"
+	echo "$serial" > "$G/strings/0x409/serialnumber"
+	echo "Xiaomi" > "$G/strings/0x409/manufacturer"
+	echo "Mi 10 OpenWrt" > "$G/strings/0x409/product"
+	echo "NCM" > "$G/configs/c.1/strings/0x409/configuration"
+	echo 500 > "$G/configs/c.1/MaxPower"
+
+	# fixed MACs so the PC keeps the same interface name and DHCP lease
+	mac_from "dev-$serial" > "$G/functions/ncm.usb0/dev_addr"
+	mac_from "host-$serial" > "$G/functions/ncm.usb0/host_addr"
+	ln -s "$G/functions/ncm.usb0" "$G/configs/c.1/"
+
+	# the stock kernel command line names the controller (a600000.dwc3)
+	udc=$(sed -n 's/.*androidboot.usbcontroller=\([^ ]*\).*/\1/p' /proc/cmdline)
+	[ -n "$udc" ] || udc=$(ls /sys/class/udc | head -n 1)
+	echo "$udc" > "$G/UDC" && logger -t mi10-usb "NCM gadget bound to $udc"
+}
+
+stop() {
+	[ -d "$G" ] || return 0
+	echo "" > "$G/UDC" 2>/dev/null
+	rm -f "$G/configs/c.1/ncm.usb0"
+	rmdir "$G/configs/c.1/strings/0x409" "$G/configs/c.1" \
+		"$G/functions/ncm.usb0" "$G/strings/0x409" "$G" 2>/dev/null
+}

@@ -1,0 +1,18 @@
+#!/bin/sh /etc/rc.common
+# Nothing ever draws to the screen, so switch it off. The bootloader's
+# splash would otherwise stay lit. Records what it found for mi10-diag.
+
+START=13   # right after logd (S12) so the result is logged
+
+start() {
+	found=""
+	for b in /sys/class/backlight/*/brightness; do
+		[ -w "$b" ] || continue
+		echo 0 > "$b" && found="$found $b"
+	done
+	for f in /sys/class/graphics/fb*/blank; do
+		[ -w "$f" ] || continue
+		echo 4 > "$f" && found="$found $f"   # FB_BLANK_POWERDOWN
+	done
+	logger -t mi10-panel "panel off via:${found:- nothing found}"
+}

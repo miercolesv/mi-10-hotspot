@@ -1,0 +1,73 @@
+#!/bin/sh
+# Read-only hardware report for bring-up. Prints to stdout and saves a copy
+# to /tmp/mi10-diag.txt. Device identifiers (serial number, CPU id, MACs)
+# are redacted so the report can be shared. Usage from the PC:
+#   ssh root@192.168.77.1 mi10-diag > mi10-diag.txt
+
+redact() {
+	sed -E -e 's/((serialno|cpuid|imei|meid|ufs_serial)[^= ]*)=[^ ]*/\1=<redacted>/Ig' \
+		-e 's/([0-9a-f]{2}:){5}[0-9a-f]{2}/<mac>/Ig'
+}
+
+sec() { printf '\n===== %s\n' "$*"; }
+cat_glob() { for f in "$@"; do [ -r "$f" ] && printf '%s: %s\n' "$f" "$(cat "$f" 2>/dev/null)"; done; }
+
+{
+sec "system"
+uname -a
+cat /etc/openwrt_release 2>/dev/null | grep -E 'DISTRIB_(RELEASE|REVISION)'
+uptime
+grep -E 'MemTotal|MemAvailable' /proc/meminfo
+sec "kernel cmdline"
+cat /proc/cmdline
+sec "mounts (nothing from the phone's storage should be here)"
+cat /proc/mounts
+
+sec "usb gadget"
+ls /sys/class/udc 2>/dev/null
+cat_glob /sys/class/udc/*/state /sys/class/udc/*/current_speed
+ip -br addr 2>/dev/null || ifconfig
+
+sec "display"
+ls /sys/class/backlight /sys/class/graphics /sys/class/drm 2>/dev/null
+cat_glob /sys/class/backlight/*/brightness /sys/class/backlight/*/bl_power
+logread 2>/dev/null | grep mi10-panel
+
+sec "battery and charger"
+for ps in /sys/class/power_supply/*; do
+	echo "-- $ps"
+	cat_glob $ps/type $ps/status $ps/capacity $ps/voltage_now $ps/current_now $ps/temp \
+		$ps/charge_full $ps/charge_full_design $ps/input_suspend $ps/charge_control_limit
+done
+
+sec "cpu and low-power modes"
+cat_glob /sys/devices/system/cpu/online /sys/module/lpm_levels/parameters/sleep_disabled
+cat_glob /sys/devices/system/cpu/cpufreq/policy*/scaling_governor /sys/devices/system/cpu/cpufreq/policy*/scaling_cur_freq
+cat_glob /sys/power/state /sys/power/mem_sleep /sys/power/wake_lock
+logread 2>/dev/null | grep mi10-power
+
+sec "thermal"
+for z in /sys/class/thermal/thermal_zone*; do
+	t=$(cat $z/temp 2>/dev/null); [ -n "$t" ] && echo "$(cat $z/type 2>/dev/null) $t"
+done | head -40
+
+sec "modem (SDX55): esoc / mhi / qrtr"
+ls -d /sys/bus/esoc/devices/* /sys/bus/mhi/devices/* 2>/dev/null
+cat_glob /sys/bus/esoc/devices/*/esoc_name /sys/bus/esoc/devices/*/esoc_link
+ls /dev | grep -iE 'esoc|mhi|subsys|qrtr|ks|sahara|rmnet' 2>/dev/null
+ls /sys/class/net
+
+sec "wifi (QCA6390): cnss2 / qcacld"
+ls /sys/bus/platform/drivers 2>/dev/null | grep -iE 'cnss|icnss|wlan'
+ls -d /sys/kernel/boot_wlan /sys/kernel/boot_wlan/* 2>/dev/null
+ls /sys/class/ieee80211 2>/dev/null
+
+sec "pstore (previous boot logs)"
+ls -la /sys/fs/pstore 2>/dev/null
+
+sec "kernel log: errors and warnings (last 80)"
+dmesg | grep -iE 'error|fail|warn|panic|timeout|unable' | tail -n 80
+
+sec "service log (last 60)"
+logread 2>/dev/null | tail -n 60
+} 2>&1 | redact | tee /tmp/mi10-diag.txt

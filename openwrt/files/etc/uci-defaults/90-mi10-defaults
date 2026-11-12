@@ -1,0 +1,38 @@
+# Mi 10 hotspot defaults, applied on every boot of the RAM image.
+#
+# Phase 1: br-lan carries only the USB link (usb0). The phone is
+# 192.168.77.1 and hands the PC an address over DHCP. There is no WAN yet.
+
+uci -q batch <<'EOF'
+set system.@system[0].hostname='mi10'
+
+delete network.wan
+delete network.wan6
+delete network.lan
+EOF
+
+# replace whatever bridge config_generate made (it found no Ethernet ports)
+while uci -q delete network.@device[0]; do :; done
+
+uci -q batch <<'EOF'
+set network.br_lan=device
+set network.br_lan.name='br-lan'
+set network.br_lan.type='bridge'
+add_list network.br_lan.ports='usb0'
+set network.br_lan.bridge_empty='1'
+
+set network.lan=interface
+set network.lan.device='br-lan'
+set network.lan.proto='static'
+set network.lan.ipaddr='192.168.77.1'
+set network.lan.netmask='255.255.255.0'
+set network.lan.ip6assign='60'
+
+set dhcp.lan=dhcp
+set dhcp.lan.interface='lan'
+set dhcp.lan.start='100'
+set dhcp.lan.limit='50'
+set dhcp.lan.leasetime='1h'
+EOF
+
+exit 0

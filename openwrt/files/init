@@ -1,0 +1,16 @@
+#!/bin/sh
+# Initramfs entry point, same as OpenWrt's own initramfs /init.
+# INITRAMFS=1 makes preinit skip mount_root, so nothing on the phone's
+# storage is ever mounted or modified.
+export INITRAMFS=1
+
+# switch to tmpfs to allow run daemons in jail on initramfs boot
+DIRS=$(echo *)
+NEW_ROOT=/new_root
+
+mkdir -p $NEW_ROOT
+mount -t tmpfs tmpfs $NEW_ROOT
+
+cp -pr $DIRS $NEW_ROOT
+
+exec switch_root $NEW_ROOT /sbin/init

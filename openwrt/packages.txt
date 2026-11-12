@@ -1,0 +1,71 @@
+# Package selection for the OpenWrt ImageBuilder (armsr/armv8 "generic").
+# One entry per line; "-name" removes a package from the defaults.
+# Comments and blank lines are ignored.
+
+# --- OpenWrt's own kernel is never booted (we use the LineageOS 4.19 one),
+# --- so its modules and device packages are dead weight
+-kmod-fs-vfat
+-kmod-nft-offload
+-kmod-amazon-ena
+-kmod-e1000e
+-kmod-vmxnet3
+-kmod-rtc-rx8025
+-kmod-i2c-mux-pca954x
+-kmod-gpio-pca953x
+-kmod-wdt-sp805
+-kmod-mvneta
+-kmod-mvpp2
+-kmod-fsl-dpaa1-net
+-kmod-fsl-dpaa2-net
+-kmod-fsl-enetc-net
+-kmod-dwmac-imx
+-kmod-fsl-fec
+-kmod-dwmac-rockchip
+-kmod-dwmac-sun8i
+-kmod-phy-aquantia
+-kmod-phy-broadcom
+-kmod-phy-marvell
+-kmod-phy-marvell-10g
+-kmod-sfp
+-kmod-atlantic
+-kmod-bcmgenet
+-kmod-octeontx2-net
+-kmod-renesas-net-avb
+-kmod-phy-realtek
+-kmod-phy-smsc
+-kmod-thunderx-net
+-partx-utils
+
+# --- firewall: the stock kernel has iptables, not nftables, so use fw3
+-firewall4
+-nftables
+firewall
+iptables-zz-legacy
+
+# --- not needed on a RAM image, and no tools that could format the
+# --- phone's storage by accident
+-e2fsprogs
+-mkf2fs
+-mtd
+-ppp
+-ppp-mod-pppoe
+
+# --- sandboxing built for newer kernels; skip it on 4.19 for now
+-procd-ujail
+-procd-seccomp
+
+# --- web UI (LuCI) without the nftables-only firewall page
+luci-base
+luci-mod-admin-full
+luci-mod-network
+luci-mod-status
+luci-mod-system
+luci-theme-bootstrap
+luci-proto-ipv6
+uhttpd
+uhttpd-mod-ubus
+rpcd-mod-luci
+rpcd-mod-rrdns
+
+# --- bring-up helpers
+ip-full

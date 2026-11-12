@@ -92,8 +92,8 @@ Policy settings:
 - ~~Confirm that `fastboot boot` works.~~ Done.
 - ~~Get the partition list and the kernel config.~~ Done (see the facts above).
 - ~~Get the stock `boot` image.~~ Done.
-- **Back up every partition except `userdata` and `super`** (`super` can be reinstalled from the LineageOS zip), above all `mdm1m9kefs*`, `modemst1/2`, `fsg`, `fsc` and `persist` (IMEI and calibration; losing them can't be undone).
-- Copy `vendor`, `system` and the firmware.
+- ~~**Back up every partition except `userdata` and `super`.**~~ Done, and the critical partitions' hashes match the phone. `modemst1/2` and `fsg` are 2 MiB of zeros, which is expected because the SoC has no built-in modem. The SDX55's real data is in `mdm1m9kefs1-3`. The process is repeatable with `tools/backup.sh`.
+- Copy `vendor`, `system` and the firmware (needed from Phase 3 on).
 - Record the operator's APN and the LTE bands in use.
 - Battery baseline under LineageOS (same kernel, so it isolates what removing Android's userspace gains), as %/hour:
   - **(A)** hotspot on, no clients
@@ -103,10 +103,14 @@ Policy settings:
 
 **Exit:** backups stored off the phone, the config and images, and the baseline table.
 
-### Phase 1 — OpenWrt boots (no kernel build)
-- OpenWrt ImageBuilder (`armsr/armv8`) → rootfs → initramfs.
-- Repack the **stock LineageOS kernel and DTB** with it into a boot image, and start it with `fastboot boot`.
-- Panel off, USB gadget, SSH. If something's missing, the pstore logs tell us what.
+### Phase 1 — OpenWrt boots (no kernel build) — **built, waiting for the on-device test**
+- `tools/build.sh <stock boot.img>`: the OpenWrt 25.12.6 ImageBuilder (`armsr/armv8`) builds the rootfs, `tools/mkinitramfs.py` turns it into the initramfs, and `tools/bootimg.py` repacks the **stock kernel and DTB** with it. Start it with `fastboot boot`.
+- Panel off, USB NCM gadget at 192.168.77.1, SSH and LuCI. `mi10-diag` gathers the hardware report. If the boot fails, the pstore logs tell us why.
+- **Verified here:**
+  - The repack is byte-identical to the stock image apart from the ramdisk.
+  - The userspace boots in an arm64 VM: the defaults apply, and SSH, DNS/DHCP and the web UI come up.
+  - The diag report is redacted.
+- Steps: `docs/phase1.md`.
 
 **Exit:** SSH into OpenWrt on the phone.
 
