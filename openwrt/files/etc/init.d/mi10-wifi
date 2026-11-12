@@ -7,7 +7,8 @@
 #  2. write a wlan_mac.bin (stable MAC derived from the serial) to RAM
 #  3. request cold boot calibration (fs_ready=1), as Android's init does
 #  4. load the driver the way Android's Wi-Fi HAL does: "ON" > /dev/wlan
-#  5. run hostapd on wlan0, bridged into br-lan (192.168.78.1)
+#  5. run hostapd on wlan0; netifd's "lan" gives it 192.168.78.1 and
+#     dnsmasq serves DHCP/DNS there (no bridge, see 90-mi10-defaults)
 #
 # Prerequisites elsewhere: qrtr-ns (mi10-qrtr-ns), and a device tree
 # without "cnss-daemon-support" (patched by tools/build.sh).
@@ -87,8 +88,9 @@ write_hostapd_conf() {
 	[ -f /etc/mi10/wifi.conf ] && . /etc/mi10/wifi.conf
 	[ ${#PSK} -ge 8 ] || { kmsg "wifi: PSK in /etc/mi10/wifi.conf missing or shorter than 8"; return 1; }
 	{
+		# no bridge=: hostapd then reads the WPA handshake (EAPOL) from
+		# wlan0 itself; netifd gives wlan0 192.168.78.1 (network "lan")
 		echo "interface=wlan0"
-		echo "bridge=br-lan"
 		echo "driver=nl80211"
 		echo "ctrl_interface=/var/run/hostapd"
 		echo "ssid=$SSID"

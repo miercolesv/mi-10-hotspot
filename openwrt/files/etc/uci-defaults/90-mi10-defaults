@@ -1,9 +1,11 @@
 # Mi 10 hotspot defaults, applied on every boot of the RAM image.
 #
-# usb  (usb0, 192.168.77.1/24): the USB-C link to a PC, with DHCP. Kept out
-#      of the bridge so it works on its own as the bring-up/debug link.
-# lan  (br-lan, 192.168.78.1/24): the bridge the Wi-Fi AP will join in
-#      Phase 3; empty for now.
+# usb  (usb0,  192.168.77.1/24): the USB-C link to a PC, with DHCP.
+# lan  (wlan0, 192.168.78.1/24): the Wi-Fi access point, with DHCP. No
+#      bridge: netifd could not create one on this 4.19 kernel, and with
+#      hostapd's "bridge=" the WPA handshake replies were read from the
+#      (down) bridge and lost. The interface comes up when mi10-wifi
+#      creates wlan0. USB and Wi-Fi are separate subnets.
 # There is no WAN yet.
 
 uci -q batch <<'EOF'
@@ -15,17 +17,12 @@ delete network.lan
 delete network.usb
 EOF
 
-# replace whatever bridge config_generate made (it found no Ethernet ports)
+# drop the bridge config_generate made (it found no Ethernet ports)
 while uci -q delete network.@device[0]; do :; done
 
 uci -q batch <<'EOF'
-set network.br_lan=device
-set network.br_lan.name='br-lan'
-set network.br_lan.type='bridge'
-set network.br_lan.bridge_empty='1'
-
 set network.lan=interface
-set network.lan.device='br-lan'
+set network.lan.device='wlan0'
 set network.lan.proto='static'
 set network.lan.ipaddr='192.168.78.1'
 set network.lan.netmask='255.255.255.0'
@@ -42,15 +39,21 @@ set dhcp.lan.interface='lan'
 set dhcp.lan.start='100'
 set dhcp.lan.limit='50'
 set dhcp.lan.leasetime='1h'
+set dhcp.lan.force='1'
 
 set dhcp.usb=dhcp
 set dhcp.usb.interface='usb'
 set dhcp.usb.start='100'
 set dhcp.usb.limit='50'
 set dhcp.usb.leasetime='1h'
+set dhcp.usb.force='1'
 set dhcp.usb.ra='disabled'
 set dhcp.usb.dhcpv6='disabled'
 EOF
+
+# (force='1' above: serve DHCP without first probing for another DHCP
+# server. These are our own networks, and a PC sharing its connection over
+# USB would otherwise make dnsmasq refuse to serve usb.)
 
 # the default firewall rejects input on interfaces outside a zone:
 # the USB link belongs to the trusted "lan" zone
