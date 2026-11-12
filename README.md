@@ -1,50 +1,84 @@
-# Mi 10 hotspot
+# mi-10-hotspot
 
-A stripped-down OS that turns a Xiaomi Mi 10 (umi) into a 4G hotspot: OpenWrt userspace on the stock LineageOS 4.19 kernel, booted from RAM with `fastboot boot`. Nothing is flashed, and nothing is written to the phone's storage.
+This turns an old Xiaomi Mi 10 into a 4G pocket router. Put a SIM in, boot it, and it shares mobile data over Wi-Fi and USB, like a MiFi.
 
-**Status:** the proof of concept works on a global Mi 10 (M2001J2G).
-- Wi-Fi access point with DHCP. Settings in LuCI under Network → Wireless.
-- USB network link to a PC (`192.168.77.1`).
-- LTE mobile data from the SDX55 modem, shared to Wi-Fi and USB with NAT. It starts at boot and reconnects on its own.
-- Next: battery tuning (Phase 5), then packaging (Phase 6). See `PLAN.md`.
+It isn't Android. It's OpenWrt's userspace running on the phone's stock LineageOS kernel, booted straight into RAM with `fastboot boot`. Nothing gets flashed. Reboot the phone and it's back to whatever you had installed.
 
-## Documentation
-- [User guide](docs/guide.md): booting, the status screen, Wi-Fi, USB, LuCI, APN, troubleshooting
-- [How it works](docs/architecture.md): boot, Wi-Fi, modem, mobile data, safety rules
-- [Building, testing, releasing](docs/building.md)
-- [Plan and device facts](PLAN.md), and bring-up logs per phase: [1](docs/phase1.md), [3](docs/phase3.md), [4](docs/phase4.md)
+<p>
+<img src="docs/img/status-screen.png" width="300" alt="Status screen on the phone">
+&nbsp;
+<img src="docs/img/luci-wireless.png" width="520" alt="Wi-Fi settings page in LuCI">
+</p>
 
-## Use a release
-Download `mi10-openwrt-boot.img` from Releases. You need an unlocked bootloader.
+The phone's screen shows what's going on: signal, mobile IP, Wi-Fi clients and battery. (The operator and addresses in the picture are placeholders.) Everything else is in LuCI, OpenWrt's web interface.
+
+## What works
+
+Tested on a global Mi 10 (M2001J2G):
+
+- the LTE modem boots without Android, registers and gets a data connection on its own. The test SIM needed no APN.
+- Wi-Fi hotspot (2.4 or 5 GHz, WPA2), with DHCP
+- USB networking to a PC, at 192.168.77.1
+- NAT from Wi-Fi and USB out over LTE, with automatic reconnect
+- SSH and LuCI for settings
+
+Not done yet:
+- battery tuning
+- 5G
+- IPv6 on the mobile side
+- keeping settings across reboots (it all lives in RAM for now)
+
+See [PLAN.md](PLAN.md).
+
+## Try it
+
+You need an unlocked bootloader and `fastboot` on a PC. Grab `mi10-openwrt-boot.img` from [Releases](../../releases), then:
+
 ```
 adb reboot bootloader
 fastboot boot mi10-openwrt-boot.img
 ```
-Each phone gets its own Wi-Fi password, shown on its screen. Reboot to return to the installed system.
 
-## Build it yourself
-On Debian or Ubuntu:
-```
-tools/build.sh <boot.img>
-```
-`boot.img` is your phone's LineageOS boot image, or the official one from `tools/fetch-lineage-boot.py boot.img`. Settings come from environment variables (`WIFI_SSID`, `WIFI_PSK`, `MODEM_APN`, …); see the header of `tools/build.sh`. Releases are built by `.github/workflows/release.yml` whenever `VERSION` changes.
+About half a minute later the Wi-Fi network `Mi10-Hotspot` shows up. Release images give every phone its own Wi-Fi password, and it's shown on the screen. Over USB, `ssh root@192.168.77.1` or open http://192.168.77.1.
 
-## Layout
-| Path | What |
-|---|---|
-| `tools/` | build script, boot image and DTB tools, backup script |
-| `openwrt/` | package list and the files added to OpenWrt: init scripts, netifd protocol, LuCI pages, status screen, diag |
-| `src/mi10-mdm` | modem boot: esoc request engine, Sahara loader, EFS sync kept in RAM |
-| `src/mi10-qmi` | QMI over QRTR client: status and the data session |
-| `src/mi10-screen` | status display on the phone's panel |
-| `src/qrtr`, `src/tqftpserv` | patches to Linaro's tools (pinned, fetched at build time) |
-| `tests/` | unit tests (`run-unit.sh`) and QEMU scenarios (`vm/`) |
-| `docs/` | bring-up notes per phase |
+More in the [user guide](docs/guide.md), including what to do when something doesn't come up.
+
+## Building
+
+```
+tools/build.sh path/to/boot.img
+```
+
+`boot.img` is a LineageOS boot image for umi. Dump your own, or fetch the official one with `tools/fetch-lineage-boot.py boot.img`. The script downloads the OpenWrt 25.12 ImageBuilder and builds the helper programs. It then puts the result in `build/out/`. The Wi-Fi name, password, APN and so on can be set with environment variables; see [docs/building.md](docs/building.md).
+
+Releases are built by GitHub Actions (`.github/workflows/release.yml`) from the official LineageOS image.
+
+## How it works, briefly
+
+Android normally does a lot of the hardware setup in userspace, so most of this repo replaces those bits:
+
+- `src/mi10-mdm` boots the SDX55 modem over PCIe (it replaces Qualcomm's `mdm_helper` and `ks`)
+- `src/mi10-qmi` talks QMI to the modem over QRTR and holds the data session
+- `src/mi10-screen` draws the status page on the panel
+- `openwrt/files` has the init scripts, the netifd protocol for mobile data and the LuCI pages
+- Linaro's `qrtr` and `tqftpserv` are patched slightly (`src/qrtr`, `src/tqftpserv`)
+
+The details are in [docs/architecture.md](docs/architecture.md). The bring-up notes ([phase 1](docs/phase1.md), [3](docs/phase3.md), [4](docs/phase4.md)) explain how each part was figured out, dead ends included.
 
 ## Safety
-- The modem and Wi-Fi firmware are read from the phone's own partitions, read-only. The modem's NV partitions (IMEI, calibration) are only opened read-only.
-- The modem's settings syncs are kept in RAM.
-- Never commit device dumps or diag reports; `.gitignore` excludes them.
+
+Nothing here writes to the phone's storage.
+- Firmware is read from the phone's own partitions, mounted read-only.
+- The modem's NV partitions (IMEI, calibration) are only ever opened read-only.
+- The modem's own settings syncs are kept in RAM.
+- No firmware blobs are in this repo or in the images.
+
+## Tests
+
+- `tests/run-unit.sh` runs the C tools against simulated hardware.
+- `tests/vm/` boots the userspace in QEMU.
+- `tests/archive/` keeps the raw scripts used during bring-up.
 
 ## License
-`mi10-mdm`, `mi10-qmi` and `mi10-screen` are GPL-2.0, as their file headers state. The patches follow their upstream projects' licenses. The rest has no license chosen yet.
+
+`mi10-mdm`, `mi10-qmi` and `mi10-screen` are GPL-2.0. The patches follow their upstream licenses. The rest isn't licensed yet.
