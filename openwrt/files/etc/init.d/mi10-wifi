@@ -1,0 +1,125 @@
+#!/bin/sh /etc/rc.common
+# Wi-Fi access point on the QCA6390 (qcacld-3.0, built into the stock kernel).
+#
+#  1. mount the phone's "modem" partition READ-ONLY at /vendor/firmware_mnt,
+#     where Android keeps the Wi-Fi firmware (amss20.bin, m3.bin, bd_*.elf,
+#     regdb.bin), and point the kernel's firmware loader at it
+#  2. write a wlan_mac.bin (stable MAC derived from the serial) to RAM
+#  3. load the driver the way Android's Wi-Fi HAL does: "ON" > /dev/wlan
+#  4. run hostapd on wlan0, bridged into br-lan (192.168.78.1)
+#
+# Settings: /etc/mi10/wifi.conf (generated at build time).
+# Phase 3: not started at boot; run `/etc/init.d/mi10-wifi start`.
+
+START=30
+STOP=10
+USE_PROCD=1
+
+FW_MNT=/vendor/firmware_mnt
+HOSTAPD_CONF=/var/run/mi10-hostapd.conf
+
+. /lib/mi10/functions.sh
+
+find_part() {
+	# block device whose GPT partition name is $1
+	for u in /sys/class/block/*/uevent; do
+		grep -qx "PARTNAME=$1" "$u" && { basename "$(dirname "$u")"; return 0; }
+	done
+	return 1
+}
+
+mount_firmware() {
+	grep -q " $FW_MNT " /proc/mounts && return 0
+	dev=$(find_part modem) || { kmsg "wifi: no 'modem' partition found"; return 1; }
+	[ -b "/dev/$dev" ] || mknod "/dev/$dev" b $(tr ':' ' ' < "/sys/class/block/$dev/dev")
+	mkdir -p "$FW_MNT"
+	mount -t vfat -o ro,shortname=lower "/dev/$dev" "$FW_MNT" ||
+		{ kmsg "wifi: mounting /dev/$dev read-only failed"; return 1; }
+	kmsg "wifi: modem partition /dev/$dev mounted read-only at $FW_MNT"
+	kmsg "wifi: firmware present: $(ls "$FW_MNT/image" | grep -iE '^(amss|m3|bd|regdb|qwlan|wlan)' | tr '\n' ' ')"
+}
+
+write_mac_file() {
+	f=/lib/firmware/wlan/qca_cld/wlan_mac.bin
+	[ -f "$f" ] && return 0
+	serial=$(sed -n 's/.*androidboot.serialno=\([^ ]*\).*/\1/p' /proc/cmdline)
+	h=$(echo "wlan-${serial:-mi10}" | md5sum | cut -c1-10 | tr 'a-f' 'A-F')
+	{
+		# first octets 02/06/0A/0E: locally administered, unicast
+		i=0
+		for p in 02 06 0A 0E; do echo "Intf${i}MacAddress=${p}${h}"; i=$((i + 1)); done
+		echo END
+	} > "$f"
+	kmsg "wifi: wrote $f (locally administered MACs)"
+}
+
+load_driver() {
+	[ -d /sys/class/net/wlan0 ] && return 0
+	[ -c /dev/wlan ] || { kmsg "wifi: /dev/wlan missing (qcacld not built in?)"; return 1; }
+	kmsg "wifi: loading driver (ON > /dev/wlan)"
+	echo ON > /dev/wlan
+	i=0
+	while [ ! -d /sys/class/net/wlan0 ] && [ $i -lt 40 ]; do sleep 1; i=$((i + 1)); done
+	[ -d /sys/class/net/wlan0 ] || { kmsg "wifi: wlan0 did not appear after ${i}s"; return 1; }
+	kmsg "wifi: wlan0 up after ${i}s"
+}
+
+write_hostapd_conf() {
+	SSID=Mi10-Hotspot PSK= COUNTRY=XX BAND=2g CHANNEL=
+	[ -f /etc/mi10/wifi.conf ] && . /etc/mi10/wifi.conf
+	[ ${#PSK} -ge 8 ] || { kmsg "wifi: PSK in /etc/mi10/wifi.conf missing or shorter than 8"; return 1; }
+	{
+		echo "interface=wlan0"
+		echo "bridge=br-lan"
+		echo "driver=nl80211"
+		echo "ctrl_interface=/var/run/hostapd"
+		echo "ssid=$SSID"
+		echo "country_code=$COUNTRY"
+		echo "ieee80211d=1"
+		echo "wmm_enabled=1"
+		echo "ieee80211n=1"
+		if [ "$BAND" = 5g ]; then
+			echo "hw_mode=a"
+			echo "channel=${CHANNEL:-36}"
+			echo "ht_capab=[HT40+][SHORT-GI-20][SHORT-GI-40]"
+			echo "ieee80211ac=1"
+			echo "vht_oper_chwidth=1"
+			echo "vht_oper_centr_freq_seg0_idx=$(( ${CHANNEL:-36} + 6 ))"
+		else
+			echo "hw_mode=g"
+			echo "channel=${CHANNEL:-6}"
+			echo "ht_capab=[SHORT-GI-20]"
+		fi
+		echo "auth_algs=1"
+		echo "wpa=2"
+		echo "wpa_key_mgmt=WPA-PSK"
+		echo "rsn_pairwise=CCMP"
+		echo "wpa_passphrase=$PSK"
+	} > "$HOSTAPD_CONF"
+	chmod 600 "$HOSTAPD_CONF"
+	kmsg "wifi: hostapd config: ssid '$SSID', band $BAND, country $COUNTRY"
+}
+
+start_service() {
+	mount_firmware || return 1
+	echo -n "$FW_MNT/image" > /sys/module/firmware_class/parameters/path
+	write_mac_file
+	load_driver || return 1
+	write_hostapd_conf || return 1
+	procd_open_instance hostapd
+	procd_set_param command /usr/sbin/hostapd -s "$HOSTAPD_CONF"
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+	kmsg "wifi: hostapd started"
+}
+
+stop_service() {
+	kmsg "wifi: stopping"
+}
+
+service_stopped() {
+	echo OFF > /dev/wlan 2>/dev/null
+	kmsg "wifi: driver unloaded (OFF > /dev/wlan)"
+}

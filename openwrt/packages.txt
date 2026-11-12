@@ -67,5 +67,10 @@ uhttpd-mod-ubus
 rpcd-mod-luci
 rpcd-mod-rrdns
 
+# --- Wi-Fi access point (WPA2/WPA3); OpenWrt's netifd wireless scripts are
+# --- not used (they expect mac80211 drivers), mi10-wifi runs hostapd itself
+wpad-basic-mbedtls
+iw
+
 # --- bring-up helpers
 ip-full

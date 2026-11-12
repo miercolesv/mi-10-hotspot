@@ -12,6 +12,9 @@
 #   WORK=<dir>        build directory (default: ./build)
 #   SSH_PUBKEYS=<f>   public key file(s) to authorize for root; default is
 #                     every ~/.ssh/*.pub; set to "none" to skip
+#   WIFI_SSID, WIFI_PSK, WIFI_COUNTRY, WIFI_BAND (2g|5g)
+#                     access point settings; stored in $WORK/wifi.conf on
+#                     the first build (with a random PSK) and reused after
 set -euo pipefail
 
 OWRT_VER=25.12.6
@@ -67,6 +70,23 @@ FILES=$WORK/files
 rm -rf "$FILES"
 cp -a "$ROOT/openwrt/files" "$FILES"
 chmod 0755 "$FILES"/init "$FILES"/etc/init.d/* "$FILES"/usr/sbin/*
+
+# Wi-Fi settings: kept in the (git-ignored) build dir so the password
+# survives rebuilds; environment variables override stored values.
+WIFI_CONF=$WORK/wifi.conf
+if [ -f "$WIFI_CONF" ]; then . "$WIFI_CONF"; fi
+SSID=${WIFI_SSID:-${SSID:-Mi10-Hotspot}}
+PSK=${WIFI_PSK:-${PSK:-$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16)}}
+COUNTRY=${WIFI_COUNTRY:-${COUNTRY:-XX}}
+BAND=${WIFI_BAND:-${BAND:-2g}}
+[ ${#PSK} -ge 8 ] || die "WIFI_PSK must be at least 8 characters"
+printf "SSID='%s'\nPSK='%s'\nCOUNTRY='%s'\nBAND='%s'\n" "$SSID" "$PSK" "$COUNTRY" "$BAND" > "$WIFI_CONF"
+chmod 600 "$WIFI_CONF"
+mkdir -p "$FILES/etc/mi10"
+cp "$WIFI_CONF" "$FILES/etc/mi10/wifi.conf"
+chmod 600 "$FILES/etc/mi10/wifi.conf"
+echo "Wi-Fi: SSID '$SSID', band $BAND, country $COUNTRY (password in $WIFI_CONF)"
+
 keys=()
 if [ "${SSH_PUBKEYS:-}" != none ]; then
 	if [ -n "${SSH_PUBKEYS:-}" ]; then keys=($SSH_PUBKEYS); else keys=(~/.ssh/*.pub); fi
@@ -88,7 +108,7 @@ make -C "$IB" image \
 	PROFILE=generic \
 	PACKAGES="$PKGS" \
 	FILES="$FILES" \
-	DISABLED_SERVICES="mi10-power" \
+	DISABLED_SERVICES="mi10-wifi wpad" \
 	EXTRA_IMAGE_NAME=mi10 \
 	BIN_DIR="$BIN"
 ROOTFS=$(find "$BIN" -maxdepth 1 -name '*-generic-rootfs.tar.gz' | head -n1)
@@ -115,5 +135,6 @@ Boot it from RAM (nothing is flashed; a reboot returns to LineageOS):
 
 Then, after ~30 s, the PC gets a new USB network interface:
   ssh root@192.168.77.1
-See docs/phase1.md for what to check and how to get logs if it fails.
+Wi-Fi (start it with /etc/init.d/mi10-wifi start): SSID '$SSID', password '$PSK'
+See docs/ for what to check and how to get logs if it fails.
 EOF

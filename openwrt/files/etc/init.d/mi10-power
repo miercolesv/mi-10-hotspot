@@ -7,7 +7,8 @@
 # SoC never reaches its deep idle states. Android-only pieces (cpuset and
 # schedtune cgroups, touch input boost, NPU) are left out.
 #
-# Phase 1: installed but disabled. Test with `/etc/init.d/mi10-power start`.
+# Enabled at boot. Without it the CPUs run the "performance" governor at full
+# clock (seen in the first on-device report).
 
 START=99
 

@@ -59,8 +59,14 @@ ls /sys/class/net
 
 sec "wifi (QCA6390): cnss2 / qcacld"
 ls /sys/bus/platform/drivers 2>/dev/null | grep -iE 'cnss|icnss|wlan'
-ls -d /sys/kernel/boot_wlan /sys/kernel/boot_wlan/* 2>/dev/null
+ls -l /dev/wlan 2>/dev/null
+cat_glob /sys/module/firmware_class/parameters/path
+grep firmware_mnt /proc/mounts
 ls /sys/class/ieee80211 2>/dev/null
+iw dev 2>/dev/null
+pidof hostapd >/dev/null && echo "hostapd running" || echo "hostapd not running"
+[ -S /var/run/hostapd/wlan0 ] && hostapd_cli -i wlan0 status 2>/dev/null | grep -E '^(state|channel|freq|ssid|num_sta|bssid)'
+dmesg | grep -iE 'cnss|wlan_hdd|hdd_|qcacld|wlfw|firmware|bdf|regdb' | grep -viE 'debugfs' | tail -n 40
 
 sec "pstore (previous boot logs)"
 ls -la /sys/fs/pstore 2>/dev/null

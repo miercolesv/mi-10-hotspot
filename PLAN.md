@@ -103,7 +103,17 @@ Policy settings:
 
 **Exit:** backups stored off the phone, the config and images, and the baseline table.
 
-### Phase 1 — OpenWrt boots (no kernel build) — **built, waiting for the on-device test**
+### Phase 1 — OpenWrt boots (no kernel build) — **done**
+**Result on the phone:** OpenWrt reaches all services about 9 s after the kernel starts, with SSH and DHCP over USB NCM and LuCI up.
+
+First report:
+- **Battery:** the fuel gauge's learned capacity is 3,278 mAh against 4,780 design (about 69 %). That's the gauge's own estimate, but it means the battery is worn.
+- **CPUs:** all eight cores ran the `performance` governor at maximum clock until `mi10-power` was enabled at boot.
+- **Charging:** `battery/input_suspend` exists, so a charge limit can be implemented.
+- **Wi-Fi:** `cnss2` already enumerates the QCA6390 on PCIe0 at boot, and qcacld exposes `/dev/wlan` (loaded with `ON`).
+- **Modem:** `esoc0` (SDX55M over PCIe) is registered, but the modem is not powered until userspace boots it (Phase 4).
+
+Build details:
 - `tools/build.sh <stock boot.img>`: the OpenWrt 25.12.6 ImageBuilder (`armsr/armv8`) builds the rootfs, `tools/mkinitramfs.py` turns it into the initramfs, and `tools/bootimg.py` repacks the **stock kernel and DTB** with it. Start it with `fastboot boot`.
 - Panel off, USB NCM gadget at 192.168.77.1, SSH and LuCI. `mi10-diag` gathers the hardware report. If the boot fails, the pstore logs tell us why.
 - **Verified here:**
@@ -120,7 +130,9 @@ Policy settings:
 
 **Exit:** reproducible kernel build, with Phase 1 still passing.
 
-### Phase 3 — Wi-Fi access point
+### Phase 3 — Wi-Fi access point — **built, waiting for the on-device test** (`docs/phase3.md`)
+- `mi10-wifi`: mount `modem` read-only at `/vendor/firmware_mnt`, set the firmware path to `image/`, generate `wlan_mac.bin` in RAM, `ON > /dev/wlan`, then `hostapd` on `wlan0` bridged into `br-lan` (192.168.78.1).
+- The driver ini is the stock LineageOS `WCNSS_qcom_cfg.ini`. Power options (`gEnableGreenAp`, currently 0) are tuned in Phase 5.
 - `qcacld` + firmware + ini, `hostapd`, `br-lan`, `dnsmasq`.
 - Test the uplink by sharing a laptop's internet over USB, so Wi-Fi is proven before the modem.
 

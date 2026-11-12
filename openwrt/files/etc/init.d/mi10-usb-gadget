@@ -41,8 +41,9 @@ start() {
 		echo 500 > "$G/configs/c.1/MaxPower"
 
 		# fixed MACs so the PC keeps the same interface name and DHCP lease
-		mac_from "dev-$serial" > "$G/functions/ncm.usb0/dev_addr"
-		mac_from "host-$serial" > "$G/functions/ncm.usb0/host_addr"
+		# (written with the shell's echo: one write() per value)
+		mac=$(mac_from "dev-$serial"); echo "$mac" > "$G/functions/ncm.usb0/dev_addr"
+		mac=$(mac_from "host-$serial"); echo "$mac" > "$G/functions/ncm.usb0/host_addr"
 		ln -s "$G/functions/ncm.usb0" "$G/configs/c.1/"
 
 		# the stock kernel command line names the controller (a600000.dwc3)
