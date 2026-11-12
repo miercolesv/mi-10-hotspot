@@ -72,6 +72,16 @@ uci -q batch <<'EOF2'
 delete mi10wifi.ap
 set mi10wifi.ap=ap
 EOF2
+# Release builds (WIFI_PSK=device) carry no password: each phone gets its
+# own, from its serial number and CPU id, shown on its screen. The same
+# phone always gets the same one.
+if [ -z "$PSK" ] || [ "$PSK" = device ]; then
+	id=$(sed -n 's/.*androidboot.serialno=\([^ ]*\).*/\1/p' /proc/cmdline)
+	id=$id/$(sed -n 's/.*androidboot.cpuid=\([^ ]*\).*/\1/p' /proc/cmdline)
+	h=$(echo "mi10-wifi-psk/$id" | sha256sum | cut -c1-12)
+	PSK=$(echo "$h" | sed 's/\(....\)\(....\)\(....\)/\1-\2-\3/')
+	uci set mi10wifi.ap.per_phone=1
+fi
 uci set mi10wifi.ap.ssid="$SSID"
 uci set mi10wifi.ap.key="$PSK"
 uci set mi10wifi.ap.band="$BAND"

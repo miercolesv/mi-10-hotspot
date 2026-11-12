@@ -1,0 +1,18 @@
+# Boot, core services, network defaults, status screen and the diag's
+# redaction of the serial number and MAC addresses.
+for i in $(seq 150); do dmesg | grep -q "mi10: boot finished" && break; sleep 1; done; sleep 5; echo BOOT_FINISHED=$(dmesg | grep -c "mi10: boot finished")
+expect: ^BOOT_FINISHED=1
+for p in netifd ubusd logd rpcd uhttpd dnsmasq dropbear odhcpd; do pidof $p >/dev/null && echo UP:$p || echo DOWN:$p; done
+expect: ^UP:netifd
+expect: ^UP:uhttpd
+expect: ^UP:dnsmasq
+expect: ^UP:dropbear
+echo USB=$(uci get network.usb.device)/$(uci get network.usb.ipaddr) LAN=$(uci get network.lan.device)/$(uci get network.lan.ipaddr) LAN_ZONE=$(uci -q get firewall.@zone[0].network)
+expect: ^USB=usb0/192.168.77.1 LAN=wlan0/192.168.78.1 LAN_ZONE=lan usb
+COLS=41 ROWS=20 mi10-status > /tmp/st.txt; echo STATUS_RC=$?; grep -c 'Mi 10 hotspot' /tmp/st.txt | sed 's/^/STATUS_TITLE=/'
+expect: ^STATUS_RC=0
+expect: ^STATUS_TITLE=1
+mi10-screen -o /tmp/s.ppm -W 1080 -H 2340 /usr/sbin/mi10-status; echo SCREEN_RC=$? MAGIC=$(head -c 2 /tmp/s.ppm) SIZE=$(wc -c < /tmp/s.ppm)
+expect: ^SCREEN_RC=0 MAGIC=P6 SIZE=75816\d\d
+mi10-diag > /tmp/d.txt 2>&1; echo DIAG_RC=$? SERIAL_LEAKS=$(grep -c TESTSERIAL123 /tmp/d.txt) MAC_LEAKS=$(grep -ciE '([0-9a-f]{2}:){5}[0-9a-f]{2}' /tmp/d.txt)
+expect: ^DIAG_RC=0 SERIAL_LEAKS=0 MAC_LEAKS=0

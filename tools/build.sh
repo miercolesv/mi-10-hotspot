@@ -12,9 +12,13 @@
 #   WORK=<dir>        build directory (default: ./build)
 #   SSH_PUBKEYS=<f>   public key file(s) to authorize for root; default is
 #                     every ~/.ssh/*.pub; set to "none" to skip
+#   SSH_HOSTKEY=none  leave the SSH host key out (dropbear then makes one
+#                     at each boot); default: a fixed key kept in $WORK
 #   WIFI_SSID, WIFI_PSK, WIFI_COUNTRY, WIFI_BAND (2g|5g)
 #                     access point settings; stored in $WORK/wifi.conf on
-#                     the first build (with a random PSK) and reused after
+#                     the first build (with a random PSK) and reused after.
+#                     WIFI_PSK=device: no password in the image; each phone
+#                     derives its own and shows it on its screen (releases)
 #   MODEM_APN, MODEM_USER, MODEM_PASS, MODEM_AUTH (pap|chap|both)
 #                     mobile data settings; stored in $WORK/modem.conf.
 #                     An empty APN uses the network's default.
@@ -158,12 +162,17 @@ chmod 0755 "$FILES"/init "$FILES"/etc/init.d/* "$FILES"/usr/sbin/*
 
 # A fixed SSH host key per build directory, so ssh doesn't warn about a
 # changed host key on every RAM boot.
-HOSTKEY=$WORK/ssh_host_ed25519_key
-[ -f "$HOSTKEY" ] || ssh-keygen -q -t ed25519 -N '' -C mi10 -f "$HOSTKEY"
-mkdir -p "$FILES/etc/dropbear"
-python3 -I "$ROOT/tools/sshkey2dropbear.py" "$HOSTKEY" "$FILES/etc/dropbear/dropbear_ed25519_host_key"
-chmod 0600 "$FILES/etc/dropbear/dropbear_ed25519_host_key"
-echo "SSH host key: $(ssh-keygen -lf "$HOSTKEY.pub" | awk '{print $2}')"
+# (A published image must not carry one: SSH_HOSTKEY=none.)
+if [ "${SSH_HOSTKEY:-}" != none ]; then
+	HOSTKEY=$WORK/ssh_host_ed25519_key
+	[ -f "$HOSTKEY" ] || ssh-keygen -q -t ed25519 -N '' -C mi10 -f "$HOSTKEY"
+	mkdir -p "$FILES/etc/dropbear"
+	python3 -I "$ROOT/tools/sshkey2dropbear.py" "$HOSTKEY" "$FILES/etc/dropbear/dropbear_ed25519_host_key"
+	chmod 0600 "$FILES/etc/dropbear/dropbear_ed25519_host_key"
+	echo "SSH host key: $(ssh-keygen -lf "$HOSTKEY.pub" | awk '{print $2}')"
+else
+	echo "SSH host key: made on the phone at each boot"
+fi
 
 # Wi-Fi settings: kept in the (git-ignored) build dir so the password
 # survives rebuilds; environment variables override stored values.
@@ -173,7 +182,7 @@ SSID=${WIFI_SSID:-${SSID:-Mi10-Hotspot}}
 PSK=${WIFI_PSK:-${PSK:-$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16)}}
 COUNTRY=${WIFI_COUNTRY:-${COUNTRY:-XX}}
 BAND=${WIFI_BAND:-${BAND:-2g}}
-[ ${#PSK} -ge 8 ] || die "WIFI_PSK must be at least 8 characters"
+[ "$PSK" = device ] || [ ${#PSK} -ge 8 ] || die "WIFI_PSK must be at least 8 characters"
 printf "SSID='%s'\nPSK='%s'\nCOUNTRY='%s'\nBAND='%s'\n" "$SSID" "$PSK" "$COUNTRY" "$BAND" > "$WIFI_CONF"
 chmod 600 "$WIFI_CONF"
 mkdir -p "$FILES/etc/mi10"
@@ -250,7 +259,7 @@ Boot it from RAM (nothing is flashed; a reboot returns to LineageOS):
 
 Then, after ~30 s, the PC gets a new USB network interface:
   ssh root@192.168.77.1
-Wi-Fi (starts at boot): SSID '$SSID', password '$PSK'
+Wi-Fi (starts at boot): SSID '$SSID', password $( [ "$PSK" = device ] && echo "per phone, shown on its screen" || echo "'$PSK'")
 Mobile data (modem starts at boot): APN '${APN:-<network default>}' (MODEM_APN=... to change)
 See docs/ for what to check and how to get logs if it fails.
 EOF

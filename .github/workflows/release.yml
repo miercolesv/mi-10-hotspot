@@ -1,0 +1,102 @@
+# Build the RAM-boot image and publish it as a GitHub release.
+#
+# Runs when VERSION changes (release v<VERSION>, skipped if it exists) or by
+# hand. The kernel and device tree come from the official LineageOS build
+# for umi, so nothing from anyone's phone is used. The image has no Wi-Fi
+# password (each phone derives its own and shows it on its screen), no SSH
+# host key and no SSH keys.
+name: Release
+
+on:
+  push:
+    paths:
+      - VERSION
+  workflow_dispatch:
+    inputs:
+      lineage_build:
+        description: "LineageOS umi build date (YYYY-MM-DD); empty for the newest"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: v
+        run: |
+          tag="v$(tr -d ' \n' < VERSION)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag exists; bump VERSION for a new one."
+            echo "exists=1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install build tools
+        if: steps.v.outputs.exists != '1'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq build-essential gawk rsync unzip zstd bzip2 python3 file wget perl git openssh-client
+
+      - name: Unit tests
+        if: steps.v.outputs.exists != '1'
+        run: tests/run-unit.sh
+
+      - name: Fetch the LineageOS boot image
+        if: steps.v.outputs.exists != '1'
+        run: |
+          mkdir -p dl
+          python3 -I tools/fetch-lineage-boot.py dl/lineage-umi-boot.img "${{ inputs.lineage_build }}" | tee dl/lineage.txt
+
+      - name: Build
+        if: steps.v.outputs.exists != '1'
+        env:
+          WIFI_PSK: device
+          SSH_HOSTKEY: none
+          SSH_PUBKEYS: none
+        run: tools/build.sh dl/lineage-umi-boot.img
+
+      - name: Publish
+        if: steps.v.outputs.exists != '1'
+        run: |
+          lb=$(sed -n 's/^lineage_build=//p' dl/lineage.txt)
+          lv=$(sed -n 's/^lineage_version=//p' dl/lineage.txt)
+          kv=$(sed -n 's/^kernel=//p' dl/lineage.txt)
+          owrt=$(sed -n 's/^OWRT_VER=//p' tools/build.sh)
+          cat > notes.md <<NOTES
+          RAM-boot image for the Xiaomi Mi 10 (umi): OpenWrt $owrt userspace on the LineageOS kernel, as a Wi-Fi and USB hotspot over the phone's LTE modem.
+
+          **Nothing is flashed.** The phone needs an unlocked bootloader. Boot from RAM; a reboot returns to the installed system:
+
+              adb reboot bootloader
+              fastboot boot mi10-openwrt-boot.img
+
+          - **Wi-Fi:** \`Mi10-Hotspot\`. Each phone gets its own password, shown on its screen.
+          - **USB:** the PC gets 192.168.77.x; \`ssh root@192.168.77.1\`, LuCI at http://192.168.77.1 (no root password: set one in LuCI).
+          - **Mobile data:** starts by itself with the network's default APN. If the operator needs an APN, set it in LuCI under Network → Interfaces → wan.
+          - Settings changed on the phone last until reboot.
+
+          The modem and Wi-Fi firmware are read from the phone's own partitions, read-only; the image contains none.
+
+          **Built from:** this repository at \`${GITHUB_SHA::12}\`; LineageOS $lv umi build $lb (kernel \`$kv\`, unmodified; device tree with one property removed, see \`tools/dtb-drop-prop.py\`). The kernel source is LineageOS's, at the commit in its version string.
+
+          Tested on a global Mi 10 (M2001J2G) with LineageOS 23.2.
+          NOTES
+          cd build/out
+          gh release create "${{ steps.v.outputs.tag }}" \
+            --target "$GITHUB_SHA" \
+            --title "Mi 10 hotspot ${{ steps.v.outputs.tag }}" \
+            --notes-file "$GITHUB_WORKSPACE/notes.md" \
+            mi10-openwrt-boot.img mi10-openwrt-boot.img.sha256 packages.manifest

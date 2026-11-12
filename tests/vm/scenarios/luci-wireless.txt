@@ -1,0 +1,14 @@
+# LuCI: the Network -> Wireless page (ours) and the mobile data form, driven
+# in Chromium by luci.js; the change must land in UCI.
+for i in $(seq 150); do dmesg | grep -q "mi10: boot finished" && break; sleep 1; done; sleep 5; echo BOOT_FINISHED=$(dmesg | grep -c "mi10: boot finished")
+expect: ^BOOT_FINISHED=1
+ip link set eth0 down; ip link set eth0 name wlan0; ip link set wlan0 up; sleep 8; ip addr add 10.0.2.15/24 dev wlan0; sleep 2; echo LAN_UP=$(ifstatus lan | jsonfilter -e '@.up')
+expect: ^LAN_UP=true
+host: node "$REPO/tests/vm/luci.js" "http://127.0.0.1:$HTTP_PORT" "$OUT"
+expect: ^MENU=Wireless
+expect: ^WAN_FORM=APN
+expect: ^SAVED
+sleep 5; uci show mi10wifi | grep -v '\.key='
+expect: mi10wifi\.ap\.ssid='Test Net'
+expect: mi10wifi\.ap\.band='5g'
+expect: mi10wifi\.ap\.channel_5g='44'

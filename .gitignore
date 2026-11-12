@@ -17,3 +17,6 @@ ramoops*.txt
 # python bytecode
 __pycache__/
 *.pyc
+
+# CI downloads
+/dl/

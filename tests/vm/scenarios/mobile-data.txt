@@ -1,0 +1,20 @@
+# Mobile data as netifd's "wan" (proto mi10lte): the modem service is
+# enabled, wan waits for the modem, and the hook that mi10-qmi runs once
+# connected hands the address, route, DNS and MTU to netifd. The VM has no
+# modem: the virtio NIC is renamed wwan0 and the hook is run by hand.
+for i in $(seq 150); do dmesg | grep -q "mi10: boot finished" && break; sleep 1; done; sleep 5; echo BOOT_FINISHED=$(dmesg | grep -c "mi10: boot finished")
+expect: ^BOOT_FINISHED=1
+echo MODEM_ENABLED=$(/etc/init.d/mi10-modem enabled && echo yes || echo no) WAN_PROTO=$(uci get network.wan.proto) WAN_PENDING=$(ifstatus wan | jsonfilter -e '@.pending')
+expect: ^MODEM_ENABLED=yes WAN_PROTO=mi10lte WAN_PENDING=true
+ubus call network get_proto_handlers | grep -q '"mi10lte"' && echo PROTO_HANDLER=yes
+expect: ^PROTO_HANDLER=yes
+ip link set eth0 down; ip link set eth0 name wwan0; ip link set wwan0 up; IP=10.20.30.41 PREFIX=29 GW=10.20.30.42 DNS1=8.8.4.4 DNS2=1.0.0.1 MTU=1430 /usr/libexec/mi10/lte-up wan wwan0; echo HOOK_RC=$?; sleep 5
+expect: ^HOOK_RC=0
+echo WAN_UP=$(ifstatus wan | jsonfilter -e '@.up') ADDR=$(ip -4 -o addr show wwan0 | awk '{print $4}') MTU=$(cat /sys/class/net/wwan0/mtu)
+expect: ^WAN_UP=true ADDR=10.20.30.41/29 MTU=1430
+echo DEFAULT: $(ip -4 route show default)
+expect: ^DEFAULT: default dev wwan0
+echo DNS: $(grep -h nameserver /tmp/resolv.conf.d/resolv.conf.auto)
+expect: ^DNS: nameserver 8.8.4.4 nameserver 1.0.0.1
+COLS=41 ROWS=20 mi10-status | grep -c '10.20.30.41/29' | sed 's/^/STATUS_SHOWS_IP=/'
+expect: ^STATUS_SHOWS_IP=1

@@ -30,6 +30,9 @@ if pidof hostapd >/dev/null; then
 	n=$(hostapd_cli -i wlan0 list_sta 2>/dev/null | grep -c ':')
 	ssid=$(sed -n 's/^ssid=//p' /var/run/mi10-hostapd.conf 2>/dev/null)
 	echo "@g wifi  $ssid  $n client(s)"
+	# release builds: the password is per phone, read it here (like a
+	# MiFi's label)
+	[ "$(uci -q get mi10wifi.ap.per_phone)" = 1 ] && echo "@w pass  $(uci -q get mi10wifi.ap.key)"
 elif [ -d /sys/class/net/wlan0 ]; then
 	echo "@y wifi  driver loaded, access point not running"
 elif dmesg | grep -q 'mi10: wifi: .*FAILED'; then
