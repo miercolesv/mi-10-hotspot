@@ -1,18 +1,22 @@
 #!/bin/sh /etc/rc.common
 # Nothing ever draws to the screen, so switch it off. The bootloader's
-# splash would otherwise stay lit. Records what it found for mi10-diag.
+# splash would otherwise stay lit. Each step is logged to the kernel log
+# first, so a hang here shows up in pstore.
 
 START=13   # right after logd (S12) so the result is logged
 
 start() {
+	. /lib/mi10/functions.sh
 	found=""
 	for b in /sys/class/backlight/*/brightness; do
 		[ -w "$b" ] || continue
+		kmsg "panel: writing 0 to $b"
 		echo 0 > "$b" && found="$found $b"
 	done
 	for f in /sys/class/graphics/fb*/blank; do
 		[ -w "$f" ] || continue
+		kmsg "panel: blanking $f"
 		echo 4 > "$f" && found="$found $f"   # FB_BLANK_POWERDOWN
 	done
-	logger -t mi10-panel "panel off via:${found:- nothing found}"
+	kmsg "panel: off via:${found:- nothing found}"
 }

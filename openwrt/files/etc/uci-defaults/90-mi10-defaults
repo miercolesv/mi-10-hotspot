@@ -1,7 +1,10 @@
 # Mi 10 hotspot defaults, applied on every boot of the RAM image.
 #
-# Phase 1: br-lan carries only the USB link (usb0). The phone is
-# 192.168.77.1 and hands the PC an address over DHCP. There is no WAN yet.
+# usb  (usb0, 192.168.77.1/24): the USB-C link to a PC, with DHCP. Kept out
+#      of the bridge so it works on its own as the bring-up/debug link.
+# lan  (br-lan, 192.168.78.1/24): the bridge the Wi-Fi AP will join in
+#      Phase 3; empty for now.
+# There is no WAN yet.
 
 uci -q batch <<'EOF'
 set system.@system[0].hostname='mi10'
@@ -9,6 +12,7 @@ set system.@system[0].hostname='mi10'
 delete network.wan
 delete network.wan6
 delete network.lan
+delete network.usb
 EOF
 
 # replace whatever bridge config_generate made (it found no Ethernet ports)
@@ -18,21 +22,42 @@ uci -q batch <<'EOF'
 set network.br_lan=device
 set network.br_lan.name='br-lan'
 set network.br_lan.type='bridge'
-add_list network.br_lan.ports='usb0'
 set network.br_lan.bridge_empty='1'
 
 set network.lan=interface
 set network.lan.device='br-lan'
 set network.lan.proto='static'
-set network.lan.ipaddr='192.168.77.1'
+set network.lan.ipaddr='192.168.78.1'
 set network.lan.netmask='255.255.255.0'
 set network.lan.ip6assign='60'
+
+set network.usb=interface
+set network.usb.device='usb0'
+set network.usb.proto='static'
+set network.usb.ipaddr='192.168.77.1'
+set network.usb.netmask='255.255.255.0'
 
 set dhcp.lan=dhcp
 set dhcp.lan.interface='lan'
 set dhcp.lan.start='100'
 set dhcp.lan.limit='50'
 set dhcp.lan.leasetime='1h'
+
+set dhcp.usb=dhcp
+set dhcp.usb.interface='usb'
+set dhcp.usb.start='100'
+set dhcp.usb.limit='50'
+set dhcp.usb.leasetime='1h'
+set dhcp.usb.ra='disabled'
+set dhcp.usb.dhcpv6='disabled'
 EOF
+
+# the default firewall rejects input on interfaces outside a zone:
+# the USB link belongs to the trusted "lan" zone
+for i in 0 1 2 3; do
+	[ "$(uci -q get firewall.@zone[$i].name)" = lan ] || continue
+	uci -q del_list firewall.@zone[$i].network='usb'
+	uci -q add_list firewall.@zone[$i].network='usb'
+done
 
 exit 0

@@ -1,0 +1,19 @@
+#!/bin/sh /etc/rc.common
+# Bring-up aid: copy every syslog line into the kernel log. With no serial
+# console, the kernel log in pstore (ramoops) is the only record that
+# survives a reboot into LineageOS. Disable once the device is stable,
+# since it costs a wake-up per log line.
+
+START=13
+USE_PROCD=1
+
+start_service() {
+	echo on > /proc/sys/kernel/printk_devkmsg 2>/dev/null
+	procd_open_instance
+	# logd itself reads the kernel log, so lines that came from the kernel
+	# ("kernel:") must be skipped or every mirrored line would loop forever.
+	procd_set_param command /bin/sh -c \
+		'logread -f | while IFS= read -r l; do case "$l" in *" kernel: "*) ;; *) echo "owrt: $l" > /dev/kmsg ;; esac; done'
+	procd_set_param respawn
+	procd_close_instance
+}

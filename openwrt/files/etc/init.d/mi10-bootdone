@@ -1,0 +1,15 @@
+#!/bin/sh /etc/rc.common
+# Bring-up aid: record the network state once boot has finished, into the
+# kernel log (and so into pstore).
+
+START=99
+
+start() {
+	. /lib/mi10/functions.sh
+	kmsg "boot finished, uptime $(cut -d' ' -f1 /proc/uptime)s"
+	ip -br link | while IFS= read -r l; do kmsg "link: $l"; done
+	ip -br addr | while IFS= read -r l; do kmsg "addr: $l"; done
+	for p in procd netifd dnsmasq dropbear uhttpd odhcpd; do
+		pidof $p >/dev/null && kmsg "running: $p" || kmsg "NOT running: $p"
+	done
+}

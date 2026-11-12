@@ -4,6 +4,10 @@
 # storage is ever mounted or modified.
 export INITRAMFS=1
 
+# first sign of life in the kernel log (and so in pstore)
+[ -e /dev/kmsg ] || mknod /dev/kmsg c 1 11 2>/dev/null
+echo "mi10: OpenWrt initramfs /init running" > /dev/kmsg 2>/dev/null
+
 # switch to tmpfs to allow run daemons in jail on initramfs boot
 DIRS=$(echo *)
 NEW_ROOT=/new_root
