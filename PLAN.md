@@ -143,7 +143,8 @@ Build details:
 ### Phase 4 — LTE modem → proof of concept complete (`docs/phase4.md`)
 Facts from the stock kernel and DT (LineageOS `lineage-23.2` @ `71b13e62f057`, umi DTB):
 - `esoc0` is `qcom,ext-sdx55m`, without `mdm-auto-boot`: the kernel waits for a userspace request engine, then holding `/dev/subsys_esoc0` open powers the modem up.
-- PCIe2 has `qcom,boot-option = 1`: it is not enumerated at boot. Userspace writes `enumerate` once the modem is out of reset (`ESOC_REQ_IMG`).
+- PCIe2 has `qcom,boot-option = 1`: it is not enumerated at boot. On the phone, the kernel brings the link up itself during power-on, before `ESOC_REQ_IMG` (`mi10-mdm` writes `enumerate` only as a fallback).
+- `ESOC_WAIT_FOR_REQ` returns 4 (bytes read) on success, not 0. The first on-device run treated that as an error and exited mid-boot. A process exiting while another thread waits in `open(/dev/subsys_esoc0)` hangs in the kernel, because that wait is uninterruptible. `mi10-mdm` now notifies `ESOC_BOOT_FAIL` before exiting during a boot, which ends the wait.
 - `mhi_qcom` loads `sdx55m/sbl1.mbn` itself (BHI). SBL then requests the rest over Sahara on channel 2 (`/dev/mhi_0306_02.01.00_pipe_2`).
 - Mission-mode channels:
   - `EFS` (10): the NV sync;
@@ -155,7 +156,7 @@ Facts from the stock kernel and DT (LineageOS `lineage-23.2` @ `71b13e62f057`, u
 
 **4a — boot, built, waiting for the on-device test:**
 - `mi10-mdm` (ours, GPL-2.0) replaces `mdm_helper`/`ks`. It is the esoc request engine and serves the Sahara boot images from a map. It sends `IMG_XFER_DONE`, then `BOOT_DONE` once `MDM2AP_STATUS` is high, and answers `REQ_DEBUG` with no dumps. It keeps the modem's EFS syncs (Sahara memory debug) in RAM.
-- The map comes from the image ids seen on the POCO F3 port of the same modem (`mdm1m9kefs1-3` as images 16, 17 and 20), opened read-only. Tested against a simulated modem (`src/mi10-mdm/test.py`).
+- The map comes from the image ids seen on the POCO F3 port of the same modem (`mdm1m9kefs1-3` as images 16, 17 and 20), opened read-only. Tested against a simulated modem, plus a stand-in for the esoc driver that follows its source (`src/mi10-mdm/test.py`, `test-esoc-shim.c`).
 - `tqftpserv` (Linaro, BSD-3, pinned) is patched to fall back to the firmware path on kernels without `remoteproc`. It is published as service version 1 and 3, because which one the modem looks up is unknown.
 - `modem-probe` uses `uqmi` on `QMI0`: versions, SIM, the stored APN profile, data format, then `online`, registration and signal.
 - Subsystem restart level `related`.

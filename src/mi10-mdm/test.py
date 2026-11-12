@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Exercise mi10-mdm's Sahara and EFS servers against a simulated modem.
 
-Builds nothing itself: pass the path of a host build of mi10-mdm.
+Builds nothing itself: pass host builds of mi10-mdm and, for the esoc
+tests, of the esoc stand-in (test-esoc-shim.c):
   gcc -O2 -Wall -pthread -o /tmp/mi10-mdm src/mi10-mdm/mi10-mdm.c
-  python3 src/mi10-mdm/test.py /tmp/mi10-mdm
+  gcc -O2 -Wall -shared -fPIC -o /tmp/shim.so src/mi10-mdm/test-esoc-shim.c -ldl -pthread
+  python3 src/mi10-mdm/test.py /tmp/mi10-mdm /tmp/shim.so
 
 A SOCK_SEQPACKET socketpair stands in for the MHI channel: like the MHI char
 device, it keeps one packet per read.
 """
-import os, random, socket, struct, subprocess, sys, tempfile
+import os, random, signal, socket, struct, subprocess, sys, tempfile, time
 
 BIN = sys.argv[1]
+SHIM = sys.argv[2] if len(sys.argv) > 2 else None
 CHUNK = 0x8000  # MHI MRU on this channel
 
 
@@ -32,19 +35,8 @@ def run(args, fd_child):
                             stderr=subprocess.PIPE, text=True)
 
 
-def test_images(tmp):
-    rnd = random.Random(1)
-    files = {}
-    with open(os.path.join(tmp, "map"), "w") as m:
-        for img_id, size in ((34, 40), (25, 200_000), (16, 300_001), (8, 1_000_000)):
-            data = bytes(rnd.getrandbits(8) for _ in range(size))
-            p = os.path.join(tmp, "img%d.bin" % img_id)
-            open(p, "wb").write(data)
-            files[img_id] = data
-            m.write("%d %s  # comment\n" % (img_id, p))
-    modem, host = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-    proc = run(["-m", os.path.join(tmp, "map"), "-S", str(host.fileno())], host)
-    host.close()
+def feed_images(modem, files, reject=None):
+    """Play SBL: ask for each image over Sahara and check what arrives."""
     order = list(files)
     for k, img_id in enumerate(order):
         modem.send(words(1, 0x30, 2, 1, 0x400, 0, 0, 0, 0, 0, 0, 0))   # HELLO
@@ -62,10 +54,34 @@ def test_images(tmp):
             got += recv_exact(modem, ln)
             off += ln
         assert got == data, "image %d corrupted" % img_id
+        if img_id == reject:
+            modem.send(words(4, 0x10, img_id, 1))       # END_OF_IMAGE, failed
+            return
         modem.send(words(4, 0x10, img_id, 0))           # END_OF_IMAGE
         assert modem.recv(0x100) == words(5, 8)         # DONE
         last = k == len(order) - 1
         modem.send(words(6, 0xc, 1 if last else 0))     # DONE_RESP
+
+
+def make_images(tmp):
+    rnd = random.Random(1)
+    files = {}
+    with open(os.path.join(tmp, "map"), "w") as m:
+        for img_id, size in ((34, 40), (25, 200_000), (16, 300_001), (8, 1_000_000)):
+            data = bytes(rnd.getrandbits(8) for _ in range(size))
+            p = os.path.join(tmp, "img%d.bin" % img_id)
+            open(p, "wb").write(data)
+            files[img_id] = data
+            m.write("%d %s  # comment\n" % (img_id, p))
+    return files
+
+
+def test_images(tmp):
+    files = make_images(tmp)
+    modem, host = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    proc = run(["-m", os.path.join(tmp, "map"), "-S", str(host.fileno())], host)
+    host.close()
+    feed_images(modem, files)
     rc = proc.wait(10)
     err = proc.stderr.read()
     assert rc == 0, err
@@ -133,6 +149,57 @@ def test_efs(tmp):
     print("efs: ok (2 syncs, 3 regions, unnamed and empty regions handled)")
 
 
+def esoc_run(tmp, modem_fd=None):
+    env = dict(os.environ, LD_PRELOAD=SHIM)
+    fds = []
+    if modem_fd is not None:
+        env["SHIM_SAHARA_FD"] = str(modem_fd.fileno())
+        fds = [modem_fd.fileno()]
+    return subprocess.Popen([BIN, "-m", os.path.join(tmp, "map"), "-e",
+                             os.path.join(tmp, "efs-esoc")], env=env,
+                            pass_fds=fds, stderr=subprocess.PIPE, text=True)
+
+
+def test_esoc(tmp):
+    files = make_images(tmp)
+
+    # full boot: images, IMG_XFER_DONE, status high, BOOT_DONE, power-up returns
+    modem, host = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    proc = esoc_run(tmp, host)
+    host.close()
+    feed_images(modem, files)
+    time.sleep(1)
+    proc.send_signal(signal.SIGTERM)
+    rc = proc.wait(10)
+    err = proc.stderr.read()
+    assert rc == 0, err
+    assert 0 <= err.find("shim: notify 1") < err.find("shim: notify 2"), err
+    assert "modem is up" in err and "shim: notify 3" not in err, err
+    print("esoc: ok (boot confirmed after the images, clean stop)")
+
+    # the modem rejects an image: IMG_XFER_FAIL, power-up fails, process exits
+    modem, host = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    proc = esoc_run(tmp, host)
+    host.close()
+    feed_images(modem, files, reject=25)
+    rc = proc.wait(10)
+    err = proc.stderr.read()
+    assert rc == 1 and "shim: notify 5" in err and "power-up FAILED" in err, err
+    print("esoc: ok (rejected image ends the boot, process exits)")
+
+    # stopped while the modem is booting: BOOT_FAIL first, so the kernel's
+    # wait in open() ends and the process can exit
+    proc = esoc_run(tmp)
+    time.sleep(1.5)
+    proc.send_signal(signal.SIGTERM)
+    rc = proc.wait(10)
+    err = proc.stderr.read()
+    assert rc == 0 and "shim: notify 3" in err, err
+    print("esoc: ok (stop during boot releases the kernel first)")
+
+
 with tempfile.TemporaryDirectory() as tmp:
     test_images(tmp)
     test_efs(tmp)
+    if SHIM:
+        test_esoc(tmp)

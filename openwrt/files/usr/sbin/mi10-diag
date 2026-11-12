@@ -76,12 +76,12 @@ for p in mdm1m9kefs1 mdm1m9kefs2 mdm1m9kefs3 mdm1m9kefsc mdmddr; do
 done
 if [ -d /vendor/firmware_mnt/image/sdx55m ]; then
 	echo "-- image/sdx55m"
-	ls -l /vendor/firmware_mnt/image/sdx55m | awk 'NR > 1 { print $5, $NF }'
+	ls -l /vendor/firmware_mnt/image/sdx55m | awk '!/^total/ { print $5, $NF }'
 	echo "-- image/ (top level)"
 	ls /vendor/firmware_mnt/image | tr '\n' ' '; echo
 fi
 [ -f /var/run/mi10-mdm.map ] && { echo "-- image map"; cat /var/run/mi10-mdm.map; }
-[ -d /var/run/mi10-mdm/efs ] && { echo "-- EFS kept in RAM"; ls -l /var/run/mi10-mdm/efs | awk 'NR > 1 { print $5, $NF }'; }
+[ -d /var/run/mi10-mdm/efs ] && { echo "-- EFS kept in RAM"; ls -l /var/run/mi10-mdm/efs | awk '!/^total/ { print $5, $NF }'; }
 [ -d /var/lib/tqftpserv ] && { echo "-- tqftpserv writes (RAM)"; find /var/lib/tqftpserv -type f | head -n 30; }
 echo "-- modem service log"
 logread 2>/dev/null | grep -E 'mi10-mdm|tqftpserv|modem-probe|mi10: modem' | grep -v 'owrt:' | tail -n 80

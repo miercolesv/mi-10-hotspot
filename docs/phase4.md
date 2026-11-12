@@ -2,6 +2,12 @@
 
 Phase 3 is done: phones join `Mi10-Hotspot`, get a `192.168.78.x` address and reach LuCI at `http://192.168.78.1`. Wi-Fi now **starts at boot**. The slow part (calibration and driver load, about 16 s) runs in the background, so it doesn't delay SSH or the screen.
 
+> **First on-device attempt:**
+> - The kernel brought up the modem's PCIe link and loaded `sbl1.mbn`, and the Sahara channel opened.
+> - `mi10-mdm` then quit with "No error information". The kernel's request call returns 4 on success, and `mi10-mdm` took that for an error. Fixed.
+> - Quitting mid-boot also left it stuck in the kernel, so `start` did nothing afterwards. It now tells the kernel the boot failed before exiting, which frees it.
+> - Both paths are now tested against a stand-in for the kernel driver.
+
 Phase 4 is split in two:
 - **4a (this round):** boot the modem, put it online, and see what it reports: SIM, network, signal, and the APN it kept from Android.
 - **4b (next round):** the data session (QMI data format, APN, `rmnet`), plus NAT to Wi-Fi and USB.

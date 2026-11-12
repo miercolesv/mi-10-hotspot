@@ -9,8 +9,9 @@
  *    (subsystem_get) and blocks until boot is confirmed; closing it powers
  *    the modem down;
  *  - on ESOC_REQ_IMG: the modem is out of reset. PCIe2 is not enumerated at
- *    boot on this board (qcom,boot-option = 1), so the first time round we
- *    enumerate it; the MHI driver then loads sdx55m/sbl1.mbn by itself, and
+ *    boot on this board (qcom,boot-option = 1); the kernel brings the link
+ *    up during power-on, and we only enumerate it if the modem is still not
+ *    on the bus. The MHI driver then loads sdx55m/sbl1.mbn by itself, and
  *    SBL asks for the rest of its images over Sahara on the SAHARA channel.
  *    We serve those from a map file (image id -> file or partition), then
  *    send ESOC_IMG_XFER_DONE, and ESOC_BOOT_DONE once MDM2AP_STATUS is high;
@@ -681,12 +682,40 @@ static int wait_node(const char *name, int seconds)
 
 /* ---- esoc -------------------------------------------------------------- */
 
+/*
+ * Note: these ioctls return a positive value on success too
+ * (ESOC_WAIT_FOR_REQ returns the number of bytes it read), so only a
+ * negative return is a failure.
+ */
 static int esoc_fd = -1;
+/* set while the power thread is inside open(/dev/subsys_esoc0) */
+static volatile sig_atomic_t powering;
 
 static void notify(unsigned int what)
 {
-	if (ioctl(esoc_fd, ESOC_NOTIFY, &what))
+	if (ioctl(esoc_fd, ESOC_NOTIFY, &what) < 0)
 		info("ESOC_NOTIFY %u failed: %s", what, strerror(errno));
+}
+
+/*
+ * The power thread waits in open() for the boot to be confirmed, and that
+ * wait cannot be interrupted: a process exiting mid-boot would hang there
+ * forever. Telling the kernel the boot failed ends the wait (the kernel
+ * then powers the modem off), so the process can exit. Async-signal-safe.
+ */
+static void abort_boot(void)
+{
+	unsigned int v = ESOC_BOOT_FAIL;
+
+	if (powering && esoc_fd >= 0)
+		ioctl(esoc_fd, ESOC_NOTIFY, &v);
+}
+
+static void die_esoc(const char *what)
+{
+	info("%s: %s", what, strerror(errno));
+	abort_boot();
+	exit(1);
 }
 
 static int load_images(void)
@@ -746,7 +775,9 @@ static void *power_thread(void *arg)
 
 	(void)arg;
 	info("powering the modem up (open /dev/subsys_esoc0)");
+	powering = 1;
 	fd = open_node("subsys_esoc0", O_RDONLY);
+	powering = 0;
 	if (fd < 0) {
 		info("modem power-up FAILED: %s", strerror(errno));
 		exit(1);
@@ -760,6 +791,7 @@ static void *power_thread(void *arg)
 static void on_signal(int sig)
 {
 	(void)sig;
+	abort_boot();
 	_exit(0);	/* closing subsys_esoc0 powers the modem down */
 }
 
@@ -769,16 +801,12 @@ static void run_esoc(void)
 	pthread_t t;
 
 	esoc_fd = open_node("esoc-0", O_RDWR);
-	if (esoc_fd < 0) {
-		info("cannot open /dev/esoc-0: %s", strerror(errno));
-		exit(1);
-	}
-	if (ioctl(esoc_fd, ESOC_SET_BOOT_FAIL_ACT, &v))
+	if (esoc_fd < 0)
+		die_esoc("cannot open /dev/esoc-0");
+	if (ioctl(esoc_fd, ESOC_SET_BOOT_FAIL_ACT, &v) < 0)
 		info("ESOC_SET_BOOT_FAIL_ACT failed: %s", strerror(errno));
-	if (ioctl(esoc_fd, ESOC_REG_REQ_ENG)) {
-		info("cannot register with esoc (ESOC_REG_REQ_ENG): %s", strerror(errno));
-		exit(1);
-	}
+	if (ioctl(esoc_fd, ESOC_REG_REQ_ENG) < 0)
+		die_esoc("cannot register with esoc (ESOC_REG_REQ_ENG)");
 	pthread_create(&t, NULL, efs_thread, NULL);
 	pthread_create(&t, NULL, power_thread, NULL);
 
@@ -786,11 +814,10 @@ static void run_esoc(void)
 		unsigned int req = 0, st = 0;
 		int i;
 
-		if (ioctl(esoc_fd, ESOC_WAIT_FOR_REQ, &req)) {
+		if (ioctl(esoc_fd, ESOC_WAIT_FOR_REQ, &req) < 0) {
 			if (errno == EINTR)
 				continue;
-			info("ESOC_WAIT_FOR_REQ failed: %s", strerror(errno));
-			exit(1);
+			die_esoc("ESOC_WAIT_FOR_REQ failed");
 		}
 		switch (req) {
 		case ESOC_REQ_IMG:
@@ -803,7 +830,7 @@ static void run_esoc(void)
 			notify(ESOC_IMG_XFER_DONE);
 			/* the kernel gives MDM2AP_STATUS 120 s (MDM2AP_STATUS_TIMEOUT_MS) */
 			for (i = 0; i < 1200; i++) {
-				if (ioctl(esoc_fd, ESOC_GET_STATUS, &st) == 0 && st)
+				if (ioctl(esoc_fd, ESOC_GET_STATUS, &st) >= 0 && st)
 					break;
 				usleep(100000);
 			}
