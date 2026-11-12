@@ -41,7 +41,7 @@ fastboot boot mi10-openwrt-boot.img
 
 About half a minute later the Wi-Fi network `Mi10-Hotspot` shows up. Release images give every phone its own Wi-Fi password, and it's shown on the screen. Over USB, `ssh root@192.168.77.1` or open http://192.168.77.1.
 
-More in the [user guide](docs/guide.md), including what to do when something doesn't come up.
+New to this? The [user guide](docs/guide.md) walks through it step by step, from installing `fastboot` to troubleshooting.
 
 ## Building
 
@@ -63,7 +63,7 @@ Android normally does a lot of the hardware setup in userspace, so most of this 
 - `openwrt/files` has the init scripts, the netifd protocol for mobile data and the LuCI pages
 - Linaro's `qrtr` and `tqftpserv` are patched slightly (`src/qrtr`, `src/tqftpserv`)
 
-The details are in [docs/architecture.md](docs/architecture.md). The bring-up notes ([phase 1](docs/phase1.md), [3](docs/phase3.md), [4](docs/phase4.md)) explain how each part was figured out, dead ends included.
+**[docs/findings.md](docs/findings.md)** lists what we had to work out ourselves because we couldn't find it documented anywhere: the device tree property that keeps the Wi-Fi firmware waiting for an Android daemon, how the SDX55 boot handshake really works (and the kernel calls that hang if you get it wrong), the modem's image list, the name service bug that hides the modem's services, and the QMI sequence that gets a data connection. The details of how it all fits together are in [docs/architecture.md](docs/architecture.md). The bring-up notes ([phase 1](docs/phase1.md), [3](docs/phase3.md), [4](docs/phase4.md)) explain how each part was figured out, dead ends included.
 
 ## Safety
 
