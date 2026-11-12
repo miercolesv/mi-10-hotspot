@@ -85,6 +85,11 @@ fi
 [ -d /var/lib/tqftpserv ] && { echo "-- tqftpserv writes (RAM)"; find /var/lib/tqftpserv -type f | head -n 30; }
 echo "-- modem service log"
 logread 2>/dev/null | grep -E 'mi10-mdm|tqftpserv|modem-probe|mi10: modem' | grep -v 'owrt:' | tail -n 80
+if pidof mi10-mdm >/dev/null; then
+	echo "-- QMI over QRTR (service@node)"
+	mi10-qmi -t 2000 lookup | awk '{ printf "%s@%s ", $1, $4 } END { print "" }'
+	mi10-qmi -t 2000 info 2>&1
+fi
 echo "-- kernel: esoc / mhi / pcie2"
 dmesg | grep -iE 'esoc|mdm|sdx|0306|mhi_qcom|mhi_arch|mhi_bl|sahara|pci-msm.*RC2|pcie.*RC2|subsys.*esoc|sysmon|rmnet_mhi' | grep -v 'mi10: ' | tail -n 80
 

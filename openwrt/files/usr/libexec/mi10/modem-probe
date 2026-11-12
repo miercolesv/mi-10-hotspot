@@ -1,16 +1,13 @@
 #!/bin/sh
-# Once the modem is up: talk QMI to it over its QMI0 channel with uqmi, set
-# it online, and log what it reports (firmware, SIM, network, signal, the
-# stored APN profile). Run once by mi10-modem.
+# Once the modem is up: find its QMI services over QRTR (as Android does),
+# log what it reports, set it online and wait for the network. Run once by
+# mi10-modem. Also tries QMUX on the QMI0 channel, as a data point.
 
 . /lib/mi10/functions.sh
 
 LINK=${1:-0306_02.01.00}
-NODE=mhi_${LINK}_pipe_14
-DEV=/dev/$NODE
 
 say() { kmsg "modem: $*"; echo "$*"; }
-q() { uqmi -s -t 5000 -d "$DEV" "$@" 2>&1 | tr -d '\n' | cut -c1-300; }
 
 i=0
 until dmesg | grep -q 'mi10: modem: modem is up'; do
@@ -19,33 +16,28 @@ until dmesg | grep -q 'mi10: modem: modem is up'; do
 	sleep 1; i=$((i + 1))
 done
 
+# the modem registers its services a few seconds after it boots
 i=0
-while [ ! -e "/sys/class/mhi_uci/$NODE" ] && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
-[ -e "/sys/class/mhi_uci/$NODE" ] || { say "probe: no QMI0 channel ($NODE)"; exit 0; }
-[ -c "$DEV" ] || mknod "$DEV" c $(tr ':' ' ' < "/sys/class/mhi_uci/$NODE/dev")
-
-say "qmi versions: $(q --get-versions)"
-say "qmi mode: $(q --get-device-operating-mode)"
-say "qmi sim: $(q --uim-get-sim-state)"
-say "qmi pin: $(q --get-pin-status)"
-# the APN profile the modem kept from Android (credentials left out)
-say "qmi profile 1: $(q --get-profile-settings 3gpp,1 | sed -E 's/"(username|password)":"[^"]*"/"\1":"<hidden>"/g')"
-say "qmi data format: $(q --wda-get-data-format)"
-say "qmi online: $(q --set-device-operating-mode online)"
-
-i=0
-while [ $i -lt 24 ]; do
-	ss=$(q --get-serving-system)
-	echo "$ss" | grep -q '"registered"' && break
-	sleep 5; i=$((i + 1))
+until mi10-qmi -t 2000 lookup 2 >/dev/null 2>&1 || [ $i -ge 60 ]; do
+	sleep 2; i=$((i + 2))
 done
-say "qmi serving system: $ss"
-sig=$(q --get-signal-info)
-say "qmi signal: $sig"
+say "qmi services (service@node): $(mi10-qmi lookup | awk '{ printf "%s@%s ", $1, $4 }')"
 
-# one line for the status screen
-reg=$(jsonfilter -s "$ss" -e '@.registration' 2>/dev/null)
-name=$(jsonfilter -s "$ss" -e '@.plmn_description' 2>/dev/null)
-typ=$(jsonfilter -s "$sig" -e '@.type' 2>/dev/null)
-rsrp=$(jsonfilter -s "$sig" -e '@.rsrp' 2>/dev/null)
-say "network: ${reg:-unknown}${name:+ to $name}${typ:+, $typ}${rsrp:+, RSRP $rsrp dBm}"
+mi10-qmi info | while IFS= read -r l; do say "qmi $l"; done
+say "qmi $(mi10-qmi online)"
+
+i=0
+while [ $i -lt 120 ]; do
+	net=$(mi10-qmi network)
+	case "$net" in registered*) break ;; esac
+	sleep 5; i=$((i + 5))
+done
+say "network: $net"
+
+# QMUX on the QMI0 channel, with DTR raised (an alternative transport)
+NODE=mhi_${LINK}_pipe_14
+DEV=/dev/$NODE
+if [ -e "/sys/class/mhi_uci/$NODE" ]; then
+	[ -c "$DEV" ] || mknod "$DEV" c $(tr ':' ' ' < "/sys/class/mhi_uci/$NODE/dev")
+	say "qmux on QMI0: $(mi10-qmi dtr "$DEV") $(uqmi -s -t 3000 -d "$DEV" --get-versions 2>&1 | tr -d '\n' | cut -c1-200)"
+fi

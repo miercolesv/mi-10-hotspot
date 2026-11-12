@@ -8,6 +8,13 @@ Phase 3 is done: phones join `Mi10-Hotspot`, get a `192.168.78.x` address and re
 > - Quitting mid-boot also left it stuck in the kernel, so `start` did nothing afterwards. It now tells the kernel the boot failed before exiting, which frees it.
 > - Both paths are now tested against a stand-in for the kernel driver.
 
+> **Second attempt: the modem boots.**
+> - All 12 images loaded in 4.4 s. The modem confirmed its boot and opened its mission-mode channels, and `rmnet_mhi0` appeared.
+> - It synced its settings into RAM and fetched its carrier configs over TFTP.
+> - Its SIM, network and data services never showed up. Our QRTR name service (`qrtr-ns`) rejected them as "spoofed". The SDX55 is two processors: its main DSP (QRTR node 3) announces services through its apps processor (node 2), and `qrtr-ns` only accepted announcements from the node that hosts the service. The kernel's own name service has no such rule. It is patched (`src/qrtr/`).
+> - `uqmi` got no answer on the QMI0 channel either. Android talks QMI over QRTR, so the probe now uses `mi10-qmi` (`src/mi10-qmi/`), a small QMI-over-QRTR tool. It also tries QMI0 once more with DTR raised.
+> - "network: unknown" on the screen was the probe giving up after every request had failed.
+
 Phase 4 is split in two:
 - **4a (this round):** boot the modem, put it online, and see what it reports: SIM, network, signal, and the APN it kept from Android.
 - **4b (next round):** the data session (QMI data format, APN, `rmnet`), plus NAT to Wi-Fi and USB.
@@ -22,7 +29,7 @@ The kernel's esoc and MHI drivers do the hardware work: power, reset lines, the 
 | `ks` (EFS sync) | `mi10-mdm` | Receives the copies of its settings (EFS) the modem sends back from time to time, and keeps them **in RAM** |
 | `tftp_server` | `tqftpserv` (Linaro, patched for this kernel) | Serves the files the modem fetches while it starts, such as carrier configs |
 
-A one-shot probe then talks QMI to the modem with OpenWrt's `uqmi`, sets it online and logs what it reports.
+A one-shot probe then talks QMI to the modem over QRTR with `mi10-qmi` (ours), sets it online and logs what it reports. `mi10-qmi` reads; apart from `online`, it changes nothing. It never asks for the IMEI, IMSI or SIM number, and from the stored APN profile it shows only the APN name.
 
 **Safety:**
 - The boot images come from `image/sdx55m/` on the `modem` partition, which is mounted read-only.

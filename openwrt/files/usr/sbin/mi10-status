@@ -42,9 +42,10 @@ fi
 
 # LTE modem: the latest milestone mi10-mdm / modem-probe logged
 st=$(dmesg | grep -E 'mi10: modem: (network:|modem is up|.*FAILED|powering)' | tail -n1)
+net=$(echo "${st#*network: }" | cut -c1-$((${COLS:-40} - 6)))	# one screen row
 case "$st" in
-*"network: registered"*) echo "@g lte   ${st#*network: }" ;;
-*network:*) echo "@y lte   ${st#*network: }" ;;
+*"network: registered"*) echo "@g lte   $net" ;;
+*network:*) echo "@y lte   $net" ;;
 *FAILED*) echo "@r lte   modem failed (see log)" ;;
 *"modem is up"*) echo "@y lte   modem up, checking the network..." ;;
 *powering*) echo "@y lte   modem starting..." ;;
@@ -55,7 +56,8 @@ echo "@c log"
 
 # our own boot/service messages plus driver failures, newest last
 dmesg | grep -E ' mi10: |cnss: fatal|Timed-out|Kernel panic' |
-	grep -vE ' mi10: (link|addr|running|NOT running):| mi10: modem: (qmi |firmware:)' |
+	grep -vE ' mi10: (link|addr|running|NOT running):| mi10: modem: (qmi |qmux |firmware:)' |
 	sed -E 's/^\[ *([0-9]+)\.[0-9]+\] (mi10: )?/\1s /' |
+	cut -c1-"${COLS:-40}" |	# one screen row each, so the newest stay visible
 	tail -n $((ROWS - 9)) |
 	awk '/FAIL|fatal|failed|Timed-out|panic|ERROR/ { print "@r " $0; next } { print "@w " $0 }'

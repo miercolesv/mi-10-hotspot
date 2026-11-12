@@ -1,0 +1,49 @@
+diff --git a/src/ns.c b/src/ns.c
+index 1e847a8..e6cb5e0 100644
+--- a/src/ns.c
++++ b/src/ns.c
+@@ -391,8 +391,12 @@ static int ctrl_cmd_del_client(struct context *ctx, struct sockaddr_qrtr *from,
+ 	struct node *node;
+ 	int rc;
+ 
+-	/* Don't accept spoofed messages */
+-	if (from->sq_node != node_id)
++	/*
++	 * Don't accept spoofed messages from local ports. A remote router may
++	 * speak for nodes behind it: the SDX55 modem relays the services of
++	 * its DSP (node 3) through its apps processor (node 2).
++	 */
++	if (from->sq_node == ctx->local_node && from->sq_node != node_id)
+ 		return -EINVAL;
+ 
+ 	/* Local DEL_CLIENT messages comes from the port being closed */
+@@ -456,8 +460,12 @@ static int ctrl_cmd_new_server(struct context *ctx, struct sockaddr_qrtr *from,
+ 		port = from->sq_port;
+ 	}
+ 
+-	/* Don't accept spoofed messages */
+-	if (from->sq_node != node_id)
++	/*
++	 * Don't accept spoofed messages from local ports. A remote router may
++	 * speak for nodes behind it: the SDX55 modem relays the services of
++	 * its DSP (node 3) through its apps processor (node 2).
++	 */
++	if (from->sq_node == ctx->local_node && from->sq_node != node_id)
+ 		return -EINVAL;
+ 
+ 	srv = server_add(service, instance, node_id, port);
+@@ -492,8 +500,12 @@ static int ctrl_cmd_del_server(struct context *ctx, struct sockaddr_qrtr *from,
+ 		port = from->sq_port;
+ 	}
+ 
+-	/* Don't accept spoofed messages */
+-	if (from->sq_node != node_id)
++	/*
++	 * Don't accept spoofed messages from local ports. A remote router may
++	 * speak for nodes behind it: the SDX55 modem relays the services of
++	 * its DSP (node 3) through its apps processor (node 2).
++	 */
++	if (from->sq_node == ctx->local_node && from->sq_node != node_id)
+ 		return -EINVAL;
+ 
+ 	/* Local servers may only unregister themselves */

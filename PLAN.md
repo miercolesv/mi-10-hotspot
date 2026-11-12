@@ -158,7 +158,11 @@ Facts from the stock kernel and DT (LineageOS `lineage-23.2` @ `71b13e62f057`, u
 - `mi10-mdm` (ours, GPL-2.0) replaces `mdm_helper`/`ks`. It is the esoc request engine and serves the Sahara boot images from a map. It sends `IMG_XFER_DONE`, then `BOOT_DONE` once `MDM2AP_STATUS` is high, and answers `REQ_DEBUG` with no dumps. It keeps the modem's EFS syncs (Sahara memory debug) in RAM.
 - The map comes from the image ids seen on the POCO F3 port of the same modem (`mdm1m9kefs1-3` as images 16, 17 and 20), opened read-only. Tested against a simulated modem, plus a stand-in for the esoc driver that follows its source (`src/mi10-mdm/test.py`, `test-esoc-shim.c`).
 - `tqftpserv` (Linaro, BSD-3, pinned) is patched to fall back to the firmware path on kernels without `remoteproc`. It is published as service version 1 and 3, because which one the modem looks up is unknown.
-- `modem-probe` uses `uqmi` on `QMI0`: versions, SIM, the stored APN profile, data format, then `online`, registration and signal.
+- **On the phone (second run):**
+  - 12 images loaded in 4.4 s, and the boot was confirmed. Mission-mode channels and `rmnet_mhi0` came up.
+  - EFS sync (`m9kefs1`, 2 MiB) went to RAM. TFTP served `modem_pr` (`mcfg_hw`, `so/`); the modem is QRTR node 3.
+  - The SDX55's apps processor is node 2: IPA control, SSCTL (instance 16), RFS and audio. It relays node 3's announcements, which the pinned `qrtr-ns` rejected as spoofed. `src/qrtr/` drops that check for remote senders; mainline's in-kernel name service doesn't have it.
+- `uqmi` on `QMI0` (QMUX) got no answer. `modem-probe` now uses `mi10-qmi` (ours, GPL-2.0): QMI over QRTR, one socket per client, as Android does. It covers lookup, info (revision, mode, SIM, serving system, signal, APN of profile 1, WDA data format), `online`, a one-line network status, raw requests, and DTR. It is tested against a simulated name service and modem (`src/mi10-qmi/test.py`). The probe also retries `QMI0` with DTR raised.
 - Subsystem restart level `related`.
 
 **4b — data:**
@@ -167,7 +171,7 @@ Facts from the stock kernel and DT (LineageOS `lineage-23.2` @ `71b13e62f057`, u
 3. WDS bind the mux data port, then start the network with the operator's APN.
 4. `rmnet_data0` on `rmnet_mhi0` (mux id 1) becomes netifd's `wan`, with masquerading to `lan` and `usb`.
 
-The transport is `uqmi` on `QMI0` if 4a shows QMUX works there, otherwise a small QMI-over-QRTR client.
+The transport is QRTR via `mi10-qmi`. Over QRTR the session lives as long as the client socket, so 4b adds a `data-up` mode that holds it, plus a netifd protocol handler.
 
 **Exit:** Wi-Fi clients browse over LTE, starting from a cold boot with no manual steps.
 
@@ -201,7 +205,8 @@ The LineageOS install already on the phone, debloated and headless, with the sam
 kernel/     defconfig fragments, patches on lineage-23.2 @ 71b13e62f057 (when needed)
 openwrt/    ImageBuilder profile: package list, files/ overlay (UCI defaults, init scripts)
 src/        our on-device programs, cross-compiled by build.sh (mi10-screen: status display,
-            mi10-mdm: modem boot), and patches to third-party ones (tqftpserv)
+            mi10-mdm: modem boot, mi10-qmi: QMI over QRTR), and patches to third-party
+            ones (qrtr, tqftpserv)
 tools/      build, boot image packing, DTB patching, backup and host-side helpers
 firmware/   extraction scripts only (no blobs committed)
 docs/       hardware facts, baseline table, bring-up log, recovery guide

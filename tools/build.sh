@@ -24,7 +24,8 @@ IB_SHA256=3d0128148395314c510fe7adfc5996cecec51f3011ea2acc560a9c21772301cf
 TC_NAME=openwrt-toolchain-$OWRT_VER-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64
 TC_SHA256=3daaf41e6d7416183dfaa7ddb35c5c6743c5101200046e3fc26af8a89dab1148
 
-# Linaro qrtr, last commit that still contains the userspace name service
+# Linaro qrtr, last commit that still contains the userspace name service,
+# patched to accept services relayed by the modem (src/qrtr/)
 QRTR_URL=https://github.com/linux-msm/qrtr.git
 QRTR_COMMIT=6d950d26e50d9ea3607510308fdd653bccc54400
 # Linaro TFTP server over QRTR (the modem fetches its carrier configs with
@@ -99,15 +100,19 @@ git_at() {
 }
 
 QRTR_SRC=$WORK/src/qrtr
-if [ ! -x "$HELPERS/qrtr-ns" ] || [ "$(cat "$HELPERS/qrtr.commit" 2>/dev/null)" != "$QRTR_COMMIT" ]; then
+stamp="$QRTR_COMMIT $(cat "$ROOT"/src/qrtr/*.patch | sha256sum | cut -c1-16)"
+if [ ! -x "$HELPERS/qrtr-ns" ] || [ "$(cat "$HELPERS/qrtr.stamp" 2>/dev/null)" != "$stamp" ]; then
 	git_at "$QRTR_URL" "$QRTR_COMMIT" "$QRTR_SRC"
+	for p in "$ROOT"/src/qrtr/*.patch; do
+		git -C "$QRTR_SRC" apply "$p" || die "qrtr: $p does not apply"
+	done
 	(cd "$QRTR_SRC" &&
 		"$CC" -Os -s -static -Wall -Iinclude -o "$HELPERS/qrtr-ns" \
 			src/addr.c src/hash.c src/map.c src/ns.c src/util.c src/waiter.c \
 			lib/logging.c lib/qmi.c lib/qrtr.c &&
 		"$CC" -Os -s -static -Wall -Iinclude -o "$HELPERS/qrtr-lookup" \
 			src/lookup.c lib/logging.c lib/qmi.c lib/qrtr.c) || die "qrtr build failed"
-	echo "$QRTR_COMMIT" > "$HELPERS/qrtr.commit"
+	echo "$stamp" > "$HELPERS/qrtr.stamp"
 fi
 
 stamp="$TQFTP_COMMIT $QRTR_COMMIT $(cat "$ROOT"/src/tqftpserv/*.patch | sha256sum | cut -c1-16)"
@@ -136,8 +141,9 @@ build_own() {	# build_own NAME [extra flags]
 }
 build_own mi10-screen
 build_own mi10-mdm -pthread
+build_own mi10-qmi
 
-HELPER_BINS="qrtr-ns qrtr-lookup tqftpserv mi10-screen mi10-mdm"
+HELPER_BINS="qrtr-ns qrtr-lookup tqftpserv mi10-screen mi10-mdm mi10-qmi"
 for b in $HELPER_BINS; do ls -l "$HELPERS/$b"; done | awk '{print $5, $NF}'
 
 step "Staging the overlay"
