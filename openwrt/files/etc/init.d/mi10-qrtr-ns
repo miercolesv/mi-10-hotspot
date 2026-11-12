@@ -1,0 +1,18 @@
+#!/bin/sh /etc/rc.common
+# QRTR name service. The 4.19 vendor kernel has no in-kernel name service
+# (Android runs /vendor/bin/qrtr-ns from init.qcom.rc); without it the
+# kernel's QMI clients (cnss2 for Wi-Fi, later the modem) never find their
+# services and the Wi-Fi firmware times out waiting for "FW ready".
+#
+# Binary: Linaro qrtr (BSD-3-Clause) at the last commit that still had
+# qrtr-ns, cross-compiled by tools/build.sh.
+
+START=12
+USE_PROCD=1
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /usr/sbin/qrtr-ns -f -s
+	procd_set_param respawn 3600 5 0
+	procd_close_instance
+}

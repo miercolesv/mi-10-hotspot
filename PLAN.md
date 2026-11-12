@@ -133,6 +133,11 @@ Build details:
 ### Phase 3 — Wi-Fi access point — **built, waiting for the on-device test** (`docs/phase3.md`)
 - `mi10-wifi`: mount `modem` read-only at `/vendor/firmware_mnt`, set the firmware path to `image/`, generate `wlan_mac.bin` in RAM, `ON > /dev/wlan`, then `hostapd` on `wlan0` bridged into `br-lan` (192.168.78.1).
 - The driver ini is the stock LineageOS `WCNSS_qcom_cfg.ini`. Power options (`gEnableGreenAp`, currently 0) are tuned in Phase 5.
+- **First on-device attempt:**
+  - The firmware loaded and MHI reached mission mode, but the driver timed out with "FW ready".
+  - Cause: the 4.19 kernel has no in-kernel QRTR name service; Android runs `qrtr-ns` in userspace.
+  - Fix: `build.sh` cross-compiles Linaro `qrtr-ns`/`qrtr-lookup` (BSD-3, pinned to the last commit containing `ns.c`) with the OpenWrt toolchain, and `mi10-qrtr-ns` starts it at boot.
+  - The same name service is a prerequisite for the modem's QMI services in Phase 4. `tqftpserv` (the open replacement for Android's `tftp_server`) can be built the same way.
 - `qcacld` + firmware + ini, `hostapd`, `br-lan`, `dnsmasq`.
 - Test the uplink by sharing a laptop's internet over USB, so Wi-Fi is proven before the modem.
 

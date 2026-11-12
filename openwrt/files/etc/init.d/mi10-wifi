@@ -56,8 +56,14 @@ write_mac_file() {
 load_driver() {
 	[ -d /sys/class/net/wlan0 ] && return 0
 	[ -c /dev/wlan ] || { kmsg "wifi: /dev/wlan missing (qcacld not built in?)"; return 1; }
+	pidof qrtr-ns >/dev/null || kmsg "wifi: WARNING qrtr-ns is not running; firmware handshake will time out"
 	kmsg "wifi: loading driver (ON > /dev/wlan)"
-	echo ON > /dev/wlan
+	# The write blocks until the firmware reports ready, and fails with
+	# EINVAL if it never does (about 40 s).
+	if ! echo ON 2>/dev/null > /dev/wlan; then
+		kmsg "wifi: driver load FAILED (no 'FW ready' from the firmware; see dmesg | grep cnss)"
+		return 1
+	fi
 	i=0
 	while [ ! -d /sys/class/net/wlan0 ] && [ $i -lt 40 ]; do sleep 1; i=$((i + 1)); done
 	[ -d /sys/class/net/wlan0 ] || { kmsg "wifi: wlan0 did not appear after ${i}s"; return 1; }

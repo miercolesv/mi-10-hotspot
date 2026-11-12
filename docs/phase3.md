@@ -1,5 +1,13 @@
 # Phase 3 — Wi-Fi access point, and a first battery number
 
+> **Update after the first on-device attempt.** The firmware loaded from the `modem` partition, and the Wi-Fi chip reached "mission mode". The driver then timed out waiting for the firmware's "FW ready" message.
+>
+> **Cause:** this 4.19 kernel has no built-in QRTR name service, the lookup service that Qualcomm's on-chip messaging relies on. Android runs one in userspace (`/vendor/bin/qrtr-ns`). Without it, the driver's control channel to the firmware never connects.
+>
+> **Fix:** `build.sh` now cross-compiles Linaro's open-source `qrtr-ns` (and `qrtr-lookup`, for debugging) with the OpenWrt toolchain, and `mi10-qrtr-ns` starts it at boot.
+>
+> **SSH:** the image now has a fixed SSH host key, generated once per build directory, so ssh stops warning about a changed key after every boot. Run `ssh-keygen -R 192.168.77.1` once to forget the old entry.
+
 Phase 1 is done: OpenWrt boots on the stock kernel in about 9 s, and SSH over USB works.
 
 This round adds:
@@ -36,8 +44,10 @@ fastboot boot build/out/mi10-openwrt-boot.img
 ## 2. Start Wi-Fi
 
 ```bash
-ssh root@192.168.77.1 '/etc/init.d/mi10-wifi start; sleep 40; mi10-diag' > mi10-diag.txt
+ssh root@192.168.77.1 '/etc/init.d/mi10-wifi start; sleep 10; mi10-diag' > mi10-diag.txt
 ```
+
+The start command returns once the driver has loaded, or after about 40 s if the firmware never reports ready.
 
 Then try to join `Mi10-Hotspot` from another device, and open `http://192.168.78.1`. Send `mi10-diag.txt` back either way. Its Wi-Fi section lists the firmware the driver found, whether `wlan0` and `hostapd` came up, and the driver's kernel messages.
 

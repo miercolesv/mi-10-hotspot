@@ -18,9 +18,15 @@
 set -euo pipefail
 
 OWRT_VER=25.12.6
+OWRT_TARGET_URL=https://downloads.openwrt.org/releases/$OWRT_VER/targets/armsr/armv8
 IB_NAME=openwrt-imagebuilder-$OWRT_VER-armsr-armv8.Linux-x86_64
-IB_URL=https://downloads.openwrt.org/releases/$OWRT_VER/targets/armsr/armv8/$IB_NAME.tar.zst
 IB_SHA256=3d0128148395314c510fe7adfc5996cecec51f3011ea2acc560a9c21772301cf
+TC_NAME=openwrt-toolchain-$OWRT_VER-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64
+TC_SHA256=3daaf41e6d7416183dfaa7ddb35c5c6743c5101200046e3fc26af8a89dab1148
+
+# Linaro qrtr, last commit that still contains the userspace name service
+QRTR_URL=https://github.com/linux-msm/qrtr.git
+QRTR_COMMIT=6d950d26e50d9ea3607510308fdd653bccc54400
 BOOT_PARTITION_BYTES=134217728   # umi boot partition is 128 MiB
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -35,13 +41,13 @@ step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 
 step "Checking build tools"
 missing=()
-for t in make gawk rsync unzip zstd tar gzip bzip2 perl python3 file wget diff find; do
+for t in make gawk rsync unzip zstd tar gzip bzip2 perl python3 file wget diff find git ssh-keygen; do
 	command -v "$t" >/dev/null || missing+=("$t")
 done
 if [ ${#missing[@]} -gt 0 ]; then
 	echo "missing: ${missing[*]}"
-	echo "  Ubuntu: sudo apt install build-essential gawk rsync unzip zstd python3 file wget perl"
-	echo "  Arch:   sudo pacman -S --needed base-devel gawk rsync unzip zstd python file wget perl"
+	echo "  Debian/Ubuntu: sudo apt install build-essential gawk rsync unzip zstd python3 file wget perl git openssh-client"
+	echo "  Arch:          sudo pacman -S --needed base-devel gawk rsync unzip zstd python file wget perl git openssh"
 	exit 1
 fi
 
@@ -52,24 +58,60 @@ grep -q '^header_version  2$' "$WORK/stock-boot.info" || die "expected a header 
 grep -q '^dtb_size .* d00dfeed$' "$WORK/stock-boot.info" || die "stock image has no DTB section"
 echo "ok: $(grep -E '^(kernel_size|dtb_size)' "$WORK/stock-boot.info" | awk '{print $1"="$2}' | tr '\n' ' ')"
 
-step "Getting the OpenWrt $OWRT_VER ImageBuilder"
+# fetch <name> <sha256>: download an OpenWrt target file into $WORK/dl, verified
+fetch() {
+	local f=$WORK/dl/$1.tar.zst
+	if [ ! -f "$f" ] || ! echo "$2  $f" | sha256sum -c --quiet 2>/dev/null; then
+		wget -q --show-progress -O "$f.part" "$OWRT_TARGET_URL/$1.tar.zst"
+		mv "$f.part" "$f"
+	fi
+	echo "$2  $f" | sha256sum -c --quiet || die "$1: checksum mismatch"
+	[ -d "$WORK/$1" ] || tar --zstd -xf "$f" -C "$WORK"
+}
 mkdir -p "$WORK/dl"
-IB_TAR=$WORK/dl/$IB_NAME.tar.zst
-if [ ! -f "$IB_TAR" ] || ! echo "$IB_SHA256  $IB_TAR" | sha256sum -c --quiet 2>/dev/null; then
-	wget -q --show-progress -O "$IB_TAR.part" "$IB_URL"
-	mv "$IB_TAR.part" "$IB_TAR"
-fi
-echo "$IB_SHA256  $IB_TAR" | sha256sum -c --quiet || die "ImageBuilder checksum mismatch"
+
+step "Getting the OpenWrt $OWRT_VER ImageBuilder and toolchain"
+fetch "$IB_NAME" "$IB_SHA256"
+fetch "$TC_NAME" "$TC_SHA256"
 IB=$WORK/$IB_NAME
-if [ ! -d "$IB" ]; then
-	tar --zstd -xf "$IB_TAR" -C "$WORK"
+
+step "Building helper programs (qrtr-ns, qrtr-lookup)"
+HELPERS=$WORK/helpers
+mkdir -p "$HELPERS"
+if [ ! -x "$HELPERS/qrtr-ns" ] || [ "$(cat "$HELPERS/qrtr.commit" 2>/dev/null)" != "$QRTR_COMMIT" ]; then
+	src=$WORK/src/qrtr
+	rm -rf "$src"; mkdir -p "$src"
+	git -C "$src" init -q
+	git -C "$src" fetch -q --depth 1 "$QRTR_URL" "$QRTR_COMMIT"
+	git -C "$src" checkout -q FETCH_HEAD
+	[ "$(git -C "$src" rev-parse HEAD)" = "$QRTR_COMMIT" ] || die "qrtr: unexpected commit"
+	export STAGING_DIR=$WORK/$TC_NAME
+	CC=$(echo "$WORK/$TC_NAME"/toolchain-*/bin/aarch64-openwrt-linux-musl-gcc)
+	(cd "$src" &&
+		"$CC" -Os -s -static -Wall -Iinclude -o "$HELPERS/qrtr-ns" \
+			src/addr.c src/hash.c src/map.c src/ns.c src/util.c src/waiter.c \
+			lib/logging.c lib/qmi.c lib/qrtr.c &&
+		"$CC" -Os -s -static -Wall -Iinclude -o "$HELPERS/qrtr-lookup" \
+			src/lookup.c lib/logging.c lib/qmi.c lib/qrtr.c) || die "qrtr build failed"
+	echo "$QRTR_COMMIT" > "$HELPERS/qrtr.commit"
 fi
+ls -l "$HELPERS"/qrtr-ns "$HELPERS"/qrtr-lookup | awk '{print $5, $NF}'
 
 step "Staging the overlay"
 FILES=$WORK/files
 rm -rf "$FILES"
 cp -a "$ROOT/openwrt/files" "$FILES"
+cp "$HELPERS"/qrtr-ns "$HELPERS"/qrtr-lookup "$FILES/usr/sbin/"
 chmod 0755 "$FILES"/init "$FILES"/etc/init.d/* "$FILES"/usr/sbin/*
+
+# A fixed SSH host key per build directory, so ssh doesn't warn about a
+# changed host key on every RAM boot.
+HOSTKEY=$WORK/ssh_host_ed25519_key
+[ -f "$HOSTKEY" ] || ssh-keygen -q -t ed25519 -N '' -C mi10 -f "$HOSTKEY"
+mkdir -p "$FILES/etc/dropbear"
+python3 -I "$ROOT/tools/sshkey2dropbear.py" "$HOSTKEY" "$FILES/etc/dropbear/dropbear_ed25519_host_key"
+chmod 0600 "$FILES/etc/dropbear/dropbear_ed25519_host_key"
+echo "SSH host key: $(ssh-keygen -lf "$HOSTKEY.pub" | awk '{print $2}')"
 
 # Wi-Fi settings: kept in the (git-ignored) build dir so the password
 # survives rebuilds; environment variables override stored values.

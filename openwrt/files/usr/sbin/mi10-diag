@@ -51,6 +51,13 @@ for z in /sys/class/thermal/thermal_zone*; do
 	t=$(cat $z/temp 2>/dev/null); [ -n "$t" ] && echo "$(cat $z/type 2>/dev/null) $t"
 done | head -40
 
+sec "qrtr name service and registered QMI services"
+pidof qrtr-ns >/dev/null && echo "qrtr-ns running" || echo "qrtr-ns NOT running"
+# busybox has no timeout(1); qrtr-lookup can wait forever without a name service
+qrtr-lookup > /tmp/qrtr-lookup.txt 2>&1 & lp=$!
+sleep 3; kill $lp 2>/dev/null
+head -n 40 /tmp/qrtr-lookup.txt
+
 sec "modem (SDX55): esoc / mhi / qrtr"
 ls -d /sys/bus/esoc/devices/* /sys/bus/mhi/devices/* 2>/dev/null
 cat_glob /sys/bus/esoc/devices/*/esoc_name /sys/bus/esoc/devices/*/esoc_link
