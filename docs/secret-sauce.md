@@ -1,6 +1,6 @@
 # The secret sauce
 
-This is the exact recipe: every device node, sysfs file, ioctl, protocol message and value that makes the Mi 10's Wi-Fi and SDX55 modem work without Android, named as they appear in the kernel and in this repo's code. [findings.md](findings.md) explains the *why* in plain words. This page is the reference you'd copy from.
+This is the exact recipe: every device node, sysfs file, ioctl, protocol message and value that makes the Mi 10 work as a Linux device without Android (boot, debugging, USB, screen, power, Wi-Fi and the SDX55 modem), named as they appear in the kernel and in this repo's code. [findings.md](findings.md) explains the *why* in plain words. This page is the reference you'd copy from.
 
 Values were confirmed on a global Mi 10 (M2001J2G) with the LineageOS 23.2 kernel `4.19.325-cip131-st15-perf-g71b13e62f057`.
 
@@ -286,7 +286,127 @@ Code: `openwrt/files/usr/libexec/mi10/lte-connect`, `lte-up`, `openwrt/files/lib
 
 ---
 
-## 5. Things that look like errors but aren't
+## 5. Booting your own userspace on the stock kernel
+
+**The boot image:**
+- The Mi 10 uses **boot image header v2**. The 128 MiB `boot` partition holds the kernel *and* the DTB (the v2 `dtb` field).
+- `dtbo` is a separate partition that the bootloader applies itself (the command line shows `androidboot.dtbo_idx=11` on this phone).
+- **`fastboot boot` works** on an unlocked umi. The phone runs the image from RAM and never writes it.
+
+**Repacking:** keep every header field of the stock image (load addresses, page size, OS version, command line) and replace only the ramdisk. Our repack is byte-identical to stock except for the ramdisk, plus the one-property DTB change from section 2.1. Code: `tools/bootimg.py repack`; no Android build tools needed.
+
+**Kernel features you don't get** (the stock config is `kona-perf_defconfig` + `debugfs.config` + `xiaomi/sm8250-common.config`):
+
+| Missing | Consequence |
+|---|---|
+| `devtmpfs` | device nodes aren't created; make them from sysfs |
+| nftables | OpenWrt's fw4 won't work: use **fw3 + iptables** (`firewall`, `iptables-zz-legacy`) |
+| `PM_AUTOSLEEP` | suspend must be driven from userspace, as Android does it |
+
+Making a node from sysfs:
+
+```sh
+mknod /dev/<name> c|b $(tr ':' ' ' < /sys/class/*/<name>/dev)
+```
+
+That's needed for `/dev/dri/card0`, the partitions, the MHI pipes, `/dev/esoc-0` and `/dev/subsys_esoc0`. MHI pipes come and go with the modem state, so create them on demand. Code: `open_node()` in `mi10-mdm.c`, `part_dev` in `functions.sh`.
+
+**Init:** use OpenWrt's initramfs path (`INITRAMFS=1`, then `switch_root` to a tmpfs) so preinit never runs `mount_root`. Nothing on the phone gets mounted read-write. Code: `openwrt/files/init`.
+
+---
+
+## 6. Debugging without a serial console
+
+The kernel has no console you can reach. It logs `Warning: unable to open an initial console`, and the UART isn't exposed. What works:
+- **pstore/ramoops is built in and survives a warm reboot.** The stock command line has `ramoops_memreserve=4M` and `reboot=panic_warm`. After a crash or a forced reboot into LineageOS, read the last kernel log from `/sys/fs/pstore/console-ramoops-0`.
+- **Write your own milestones to `/dev/kmsg`.** Set `/proc/sys/kernel/printk_devkmsg` to `on`, or the kernel rate-limits userspace lines and drops them.
+- **Mirror syslog into the kernel log**, so service logs end up in pstore too:
+  ```sh
+  logread -f | while read -r l; do case "$l" in *" kernel: "*) ;; *) echo "owrt: $l" > /dev/kmsg ;; esac; done
+  ```
+  Skip the `kernel:` lines, or logd re-reads them and they loop forever. Code: `mi10-kmsglog`.
+- The very first line `/init` writes (`mi10: OpenWrt initramfs /init running`) tells you whether the ramdisk ran at all.
+
+---
+
+## 7. USB networking without Android's USB HAL
+
+configfs gadget, NCM function, bound to the controller the stock command line names (`androidboot.usbcontroller=a600000.dwc3`):
+
+```sh
+mount -t configfs configfs /sys/kernel/config
+G=/sys/kernel/config/usb_gadget/mi10
+mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/ncm.usb0
+echo 0x1d6b > $G/idVendor; echo 0x0104 > $G/idProduct
+echo <dev MAC>  > $G/functions/ncm.usb0/dev_addr     # fixed, so the PC keeps
+echo <host MAC> > $G/functions/ncm.usb0/host_addr    # its interface name and lease
+ln -s $G/functions/ncm.usb0 $G/configs/c.1/
+echo a600000.dwc3 > $G/UDC
+ip addr add 192.168.77.1/24 dev usb0; ip link set usb0 up
+```
+
+- Do this **before and independently of netifd**, so SSH works even when everything else fails.
+- Write each value with a single `write()` (the shell's `echo`).
+- Code: `mi10-usb-gadget`.
+
+---
+
+## 8. Drawing on the screen without Android
+
+- The panel is `qcom,mdss_dsi_j2_mp_42_02_0b_dsc_cmd`, a 1080×2340 DSC command-mode OLED. It works through plain **DRM/KMS dumb buffers** on `/dev/dri/card0`, the same way recovery's minui draws.
+- No GPU, libdrm or compositor is needed. The call sequence is `DRM_IOCTL_SET_MASTER`, then `MODE_GETRESOURCES`, then a connected DSI connector, then `MODE_CREATE_DUMB` / `ADDFB` / `MAP_DUMB`, then `MODE_SETCRTC`.
+- Brightness: `/sys/class/backlight/*/brightness` (relative to `max_brightness`).
+- Keys: the power and volume keys arrive as `KEY_POWER`, `KEY_VOLUMEUP` and `KEY_VOLUMEDOWN` on `/dev/input/event*`.
+- To switch the panel off (otherwise the bootloader splash stays lit), write `0` to the backlight and `4` (`FB_BLANK_POWERDOWN`) to `/sys/class/graphics/fb*/blank`.
+
+Code: `src/mi10-screen/mi10-screen.c`, `mi10-panel-off`.
+
+---
+
+## 9. Power: the kernel boots with deep sleep disabled
+
+The stock command line contains **`lpm_levels.sleep_disabled=1`**, and the CPUs come up on the `performance` governor at full clock. Android turns this off late in boot, in `init.qcom.post_boot.sh` (kona section), `init.qti.dcvs.sh` and `init.qcom.power.rc`. Without an equivalent, the SoC **never reaches its deep idle states**. The essentials:
+
+```sh
+# CPU clusters: schedutil
+for p in 0 4 7; do echo schedutil > /sys/devices/system/cpu/cpufreq/policy$p/scaling_governor; done
+# core_ctl: let the kernel park big cores (cpu4 min_cpus 2, cpu7 min_cpus 0, ...)
+# bus DCVS: bw_hwmon on *cpu-cpu-llcc-bw and *cpu-llcc-ddr-bw; mem_latency on the *-lat devfreqs
+# UFS clock scaling and gating back on
+for u in /sys/devices/platform/soc/*.ufshc; do echo 1 > $u/clkscale_enable; echo 1 > $u/clkgate_enable; done
+# last: allow deep low-power modes
+echo N > /sys/module/lpm_levels/parameters/sleep_disabled
+```
+
+Some values depend on the chip and memory:
+- `/sys/devices/soc0/revision` (2.0/2.1 or later) selects the `hispeed_freq` values.
+- `/proc/device-tree/memory/ddr_device_type` (`07` or `08`) selects the DDR bandwidth zones.
+
+Code: `openwrt/files/etc/init.d/mi10-power`, with all values copied from the LineageOS scripts.
+
+**Battery facts:**
+- `battery/current_now` is in µA and **negative while charging** on this phone.
+- `battery/input_suspend` exists, so a charge limit can be built on it.
+- `charge_full` vs `charge_full_design` gives the fuel gauge's estimate of wear.
+
+---
+
+## 10. Where the phone keeps what
+
+| Partition | Contents | Here |
+|---|---|---|
+| `boot` (128 MiB) | kernel + DTB + ramdisk, header v2 | replaced in RAM only |
+| `dtbo` | overlays; the bootloader applies them | untouched |
+| `modem` | FAT: `image/sdx55m/` (modem), `image/qca6390/` (Wi-Fi) | mounted read-only |
+| `mdm1m9kefs1/2/3` | the modem's NV: IMEI, RF calibration | read-only, served as Sahara images 16/17/20 |
+| `mdm1m9kefsc`, `modemst1/2`, `fsg`, `fsc`, `persist` | more modem/NV state | never opened; **back them up, never write** |
+| `vendor` (inside `super`) | `WCNSS_qcom_cfg.ini` (Wi-Fi driver settings) | stock copy shipped in `/lib/firmware/wlan/qca_cld/` |
+
+Partitions are A-only (no `_a`/`_b`), with a separate `recovery`. Find them by GPT name: the line `PARTNAME=<name>` in `/sys/class/block/*/uevent`.
+
+---
+
+## 11. Things that look like errors but aren't
 
 | Message | Meaning |
 |---|---|
