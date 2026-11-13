@@ -214,7 +214,7 @@ The modem fetches carrier configs (`modem_pr/mcfg/...`, `modem_pr/so/...`) over 
 
 `QMI0` (MHI channel 14) never answers QMUX, even with DTR raised. Use QMI over QRTR, as Android does:
 - open `socket(AF_QIPCRTR, SOCK_DGRAM, 0)`;
-- look the service up through the name service (`QRTR_TYPE_NEW_LOOKUP` to port `0xFFFFFFFE`);
+- look the service up through the name service (control packet `QRTR_TYPE_NEW_LOOKUP` = 10 to `QRTR_PORT_CTRL` = `0xFFFFFFFE`; the answers are `NEW_SERVER` packets with node and port);
 - send to `(node, port)`.
 
 There's no QMUX header and no client ID: **one socket is one client**, and the client's state lives as long as the socket does.

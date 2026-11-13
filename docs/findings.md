@@ -2,7 +2,7 @@
 
 Getting the Mi 10's Wi-Fi and modem running without Android took a lot of digging. Much of what's below we couldn't find written down anywhere: not in kernel docs, forums or other ports. It was worked out from the kernel source, from logs on the phone and by trial and error. If you're porting something to another Snapdragon 865 phone (or another phone with an SDX55 modem), this page is probably the most useful part of the repo.
 
-Each point says what the problem looked like, what was really going on, and what we did about it. The bring-up logs ([phase 3](phase3.md), [phase 4](phase4.md)) have the full story.
+Each point says what the problem looked like, what was really going on, and what we did about it. The exact names, numbers and commands are in [secret-sauce.md](secret-sauce.md). The bring-up logs ([phase 3](phase3.md), [phase 4](phase4.md)) have the full story.
 
 ## Wi-Fi (QCA6390, qcacld-3.0 driver)
 
