@@ -107,43 +107,54 @@ Signal strength is shown as RSRP. Around -80 dBm is very good, -100 dBm is fine,
 
 ## Install on the phone (no cable needed)
 
-`fastboot boot` starts the hotspot once; after a restart the phone is back to normal. To have the phone **start as the hotspot by itself** and still be able to switch to LineageOS:
+`fastboot boot` starts the hotspot once; after a restart the phone is back to normal. To have the phone **start as the hotspot by itself** and still switch to LineageOS with a key press, two partitions change:
 
-| Partition | What goes there | When it starts |
+| Partition | Normally | Hotspot mode |
 |---|---|---|
-| `boot` | the hotspot image | every normal power-on |
-| `recovery` | **LineageOS's own `boot.img`** | when you ask for it (below) |
+| `boot` | LineageOS | **the hotspot** (starts on every power-on) |
+| `recovery` | LineageOS recovery | **LineageOS's `boot.img`**, so "recovery" starts LineageOS |
 
-**Setup, once.** You need the hotspot image, plus LineageOS's `boot.img`: your backup from Phase 0, or the official one from `tools/fetch-lineage-boot.py`. It must be the same LineageOS build as the one installed. In fastboot mode:
+Nothing else on the phone is touched. In particular the bootloader and **fastboot are never touched**, so you can always go back from a PC.
 
+### Switching modes (from a PC, phone in fastboot mode)
+
+Get LineageOS's images for the build you have installed. These fetch the newest official build; add a date such as `2026-11-08` to fetch an older one:
 ```
-fastboot getvar partition-size:recovery      # must be at least the size of both images
-fastboot flash recovery boot.img             # LineageOS's boot image
-fastboot flash boot mi10-openwrt-boot.img    # the hotspot
-fastboot reboot
+tools/fetch-lineage-boot.py boot.img
+tools/fetch-lineage-boot.py recovery.img "" recovery.img
 ```
+**Hotspot mode:**
+```
+tools/phone-mode.sh hotspot mi10-openwrt-boot.img boot.img
+```
+**Back to plain LineageOS** (the stock layout, with its recovery):
+```
+tools/phone-mode.sh lineage boot.img recovery.img
+```
+The script checks that the phone is a Mi 10, that both files are boot images and that they differ. It writes only `boot` and `recovery`, then restarts the phone.
 
-**Switching:**
-- **Hotspot → LineageOS:** hold **Volume down for 5 seconds** while the hotspot runs. The screen says "Rebooting into LineageOS...". Or run `ssh root@192.168.77.1 mi10-boot-lineage`.
+### In hotspot mode
+- **Hotspot → LineageOS:** hold **Volume down for 5 seconds**. The screen says "Rebooting into LineageOS...". Or run `ssh root@192.168.77.1 mi10-boot-lineage`.
 - **From power-off → LineageOS:** hold **Power + Volume up**.
-- **LineageOS → hotspot:** just restart the phone.
+- **LineageOS → hotspot:** restart the phone.
 - **Fastboot:** hold **Power + Volume down** from power-off, as always.
 
-Before rebooting, `mi10-boot-lineage` checks that `recovery` holds a boot image other than the hotspot. If it doesn't, it logs why on the screen and stays in the hotspot.
+`mi10-boot-lineage` first checks that `recovery` holds a boot image other than the hotspot. If it doesn't, it says why on the screen and stays put.
 
-**Things to know:**
-- **LineageOS updates overwrite `boot`** with LineageOS's new boot image, and the phone then starts LineageOS normally. Either skip updates, or after updating, flash the new LineageOS `boot.img` to `recovery` and the hotspot to `boot` again.
-- You no longer have LineageOS's recovery. To get it back for an update, flash LineageOS's `recovery.img` to `recovery` temporarily.
-- **Undo everything:**
-  ```
-  fastboot flash boot boot.img
-  fastboot flash recovery recovery.img
-  ```
-  The first is LineageOS's boot image; the second is LineageOS's recovery image, from its download page.
-- Settings changed on the phone still last only until restart; build them into the image (see [building.md](building.md)).
-- Never flash anything to `modem`, `mdm1m9kefs*`, `persist`, `fsg` or `modemst*`: they hold the IMEI and calibration.
+### LineageOS updates
+On this phone (no A/B slots), LineageOS updates install **through its recovery**. In hotspot mode that recovery isn't there, so an update can't install. The updater's reboot just lands in LineageOS again, and nothing breaks. To update:
+1. Switch back: `tools/phone-mode.sh lineage boot.img recovery.img`
+2. Update LineageOS as usual, from its Updater or by sideloading.
+3. Fetch the **new** build's `boot.img` (`tools/fetch-lineage-boot.py boot.img`) and switch to hotspot mode again with it.
 
-This setup hasn't been tested on a phone yet. The pieces it relies on are standard: the bootloader starts the `recovery` partition on Power + Volume up or on a reboot with reason `recovery`, and LineageOS's boot image starts the normal system wherever it's loaded from. Still, try it with the undo commands at hand.
+Using the new build's `boot.img` matters: an old LineageOS kernel with a newer system may not start.
+
+### If something goes wrong
+Hold **Power + Volume down** for fastboot, then run `tools/phone-mode.sh lineage boot.img recovery.img`. That's exactly the stock layout again. Never flash anything to `modem`, `mdm1m9kefs*`, `persist`, `fsg` or `modemst*`: they hold the IMEI and calibration.
+
+Settings changed on the phone still last only until restart; build them into the image (see [building.md](building.md)).
+
+This setup hasn't been tested on a phone yet. It relies on standard behaviour: the bootloader starts `recovery` on Power + Volume up or on a reboot with reason `recovery`, and LineageOS's boot image starts the normal system wherever it's loaded from. Keep the `lineage` command at hand the first time.
 
 ## Going back to normal
 

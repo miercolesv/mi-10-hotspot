@@ -15,6 +15,8 @@ tools/build.sh <boot.img>
 3. Stages `openwrt/files` and builds the root filesystem.
 4. Packs it as the ramdisk of the stock boot image, keeping the kernel and command line and patching the DTB.
 
+`tools/phone-mode.sh` switches an installed phone between hotspot mode and plain LineageOS (see the user guide).
+
 `<boot.img>` is the stock LineageOS boot image. Either:
 - dump your phone's own (`tools/backup.sh`, Phase 0), or
 - fetch the official one: `tools/fetch-lineage-boot.py boot.img [YYYY-MM-DD]`.
