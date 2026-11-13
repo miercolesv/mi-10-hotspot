@@ -149,8 +149,9 @@ build_own() {	# build_own NAME [extra flags]
 build_own mi10-screen
 build_own mi10-mdm -pthread
 build_own mi10-qmi
+build_own mi10-reboot
 
-HELPER_BINS="qrtr-ns qrtr-lookup tqftpserv mi10-screen mi10-mdm mi10-qmi"
+HELPER_BINS="qrtr-ns qrtr-lookup tqftpserv mi10-screen mi10-mdm mi10-qmi mi10-reboot"
 for b in $HELPER_BINS; do ls -l "$HELPERS/$b"; done | awk '{print $5, $NF}'
 
 step "Staging the overlay"

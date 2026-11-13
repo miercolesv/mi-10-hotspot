@@ -26,7 +26,7 @@ Not done yet:
 - battery tuning
 - 5G
 - IPv6 on the mobile side
-- keeping settings across reboots (it all lives in RAM for now)
+- keeping settings changed on the phone across reboots (it all runs in RAM; settings are built into the image)
 
 See [PLAN.md](PLAN.md).
 
@@ -40,6 +40,8 @@ fastboot boot mi10-openwrt-boot.img
 ```
 
 About half a minute later the Wi-Fi network `Mi10-Hotspot` shows up. Release images give every phone its own Wi-Fi password, and it's shown on the screen. Over USB, `ssh root@192.168.77.1` or open http://192.168.77.1.
+
+To keep it on the phone, so it starts by itself with LineageOS one key press away (hold Volume down), see [Install on the phone](docs/guide.md#install-on-the-phone-no-cable-needed).
 
 New to this? The [user guide](docs/guide.md) walks through it step by step, from installing `fastboot` to troubleshooting.
 

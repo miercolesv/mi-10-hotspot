@@ -1,0 +1,22 @@
+#!/bin/sh
+# Reboot into LineageOS. Setup (docs/guide.md, "Install on the phone"):
+# this hotspot image is flashed to "boot", LineageOS's own boot.img to
+# "recovery". Rebooting with reason "recovery" makes the bootloader start
+# the recovery partition, i.e. LineageOS. Run by holding Volume down for
+# 5 s (mi10-screen), or by hand: ssh root@192.168.77.1 mi10-boot-lineage
+. /lib/mi10/functions.sh
+
+dev=$(part_dev recovery) || { kmsg "boot-lineage: no recovery partition"; exit 1; }
+# refuse if recovery holds no boot image, or holds this hotspot image
+magic=$(head -c 8 "$dev" 2>/dev/null)
+[ "$magic" = "ANDROID!" ] || { kmsg "boot-lineage: recovery holds no boot image; flash LineageOS's boot.img there"; exit 1; }
+# the same image in boot and recovery would just come back here
+boot=$(part_dev boot) &&
+	[ "$(dd if="$boot" bs=1M count=4 2>/dev/null | md5sum)" = "$(dd if="$dev" bs=1M count=4 2>/dev/null | md5sum)" ] &&
+	{ kmsg "boot-lineage: recovery holds this hotspot image, not LineageOS"; exit 1; }
+
+kmsg "boot-lineage: stopping services and rebooting into LineageOS"
+/etc/init.d/mi10-modem stop 2>/dev/null
+/etc/init.d/mi10-wifi stop 2>/dev/null
+sync
+exec /usr/sbin/mi10-reboot recovery

@@ -315,6 +315,13 @@ That's needed for `/dev/dri/card0`, the partitions, the MHI pipes, `/dev/esoc-0`
 
 ---
 
+**Two systems, one key:** put the hotspot in `boot` and LineageOS's own `boot.img` in `recovery`.
+- From power-off, Power + Volume up starts LineageOS.
+- From the hotspot, `reboot(LINUX_REBOOT_CMD_RESTART2, "recovery")` does the same; BusyBox's `reboot` can't pass a reason, hence `src/mi10-reboot`.
+- `mi10-screen` runs `mi10-boot-lineage` when Volume down (`KEY_VOLUMEDOWN`) is held for 5 s.
+
+---
+
 ## 6. Debugging without a serial console
 
 The kernel has no console you can reach. It logs `Warning: unable to open an initial console`, and the UART isn't exposed. What works:

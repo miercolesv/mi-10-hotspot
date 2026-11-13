@@ -14,7 +14,8 @@
  * space: @g green, @r red, @y yellow, @c cyan, @d dim, @w white (default).
  * The panel is only updated when the text changes.
  *
- * Keys: power toggles the screen; volume up/down wake it.
+ * Keys: power toggles the screen; volume up/down wake it. Holding volume
+ * down for HOLD_S seconds runs HOLD_CMD (reboot into LineageOS).
  *
  * Options:
  *   -i <s>   refresh interval in seconds (default 5)
@@ -324,6 +325,17 @@ static void screen_off(void)
 
 static int inputs[MAX_INPUTS], n_inputs;
 
+#define HOLD_S		5
+#define HOLD_CMD	"/usr/sbin/mi10-boot-lineage"
+static long long voldown_since;	/* ms (monotonic) when volume down went down; 0 = up */
+
+static long long now_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
 static void open_inputs(void)
 {
 	for (int i = 0; i < 32 && n_inputs < MAX_INPUTS; i++) {
@@ -346,7 +358,15 @@ static int read_keys(struct pollfd *pfd)
 		ssize_t n;
 		while ((n = read(inputs[i], ev, sizeof(ev))) > 0)
 			for (size_t k = 0; k < (size_t)n / sizeof(ev[0]); k++) {
-				if (ev[k].type != EV_KEY || ev[k].value != 1)
+				if (ev[k].type != EV_KEY)
+					continue;
+				if (ev[k].code == KEY_VOLUMEDOWN) {
+					if (ev[k].value == 1)
+						voldown_since = now_ms();
+					else if (ev[k].value == 0)
+						voldown_since = 0;
+				}
+				if (ev[k].value != 1)
 					continue;
 				if (ev[k].code == KEY_POWER)
 					ret = 1;
@@ -432,7 +452,12 @@ int main(int argc, char **argv)
 		for (int i = 0; i < n_inputs; i++)
 			pfd[i] = (struct pollfd){ .fd = inputs[i], .events = POLLIN };
 		/* while blanked, sleep until a key press: no periodic wake-ups */
-		int r = poll(pfd, n_inputs, screen_on ? interval * 1000 : -1);
+		int wait = screen_on ? interval * 1000 : -1;
+		if (voldown_since) {
+			long long left = voldown_since + HOLD_S * 1000 - now_ms();
+			wait = left < 0 ? 0 : (wait < 0 || left < wait ? (int)left : wait);
+		}
+		int r = poll(pfd, n_inputs, wait);
 		if (r > 0) {
 			int k = read_keys(pfd);
 			if (k)
@@ -443,6 +468,12 @@ int main(int argc, char **argv)
 				force = 1;
 		} else if (r < 0 && errno != EINTR) {
 			sleep(interval);
+		}
+		if (voldown_since && now_ms() - voldown_since >= HOLD_S * 1000) {
+			voldown_since = 0;
+			show("@y Rebooting into LineageOS...");
+			if (system(HOLD_CMD " >/dev/null 2>&1 &") != 0)
+				force = 1;
 		}
 	}
 	screen_off();
