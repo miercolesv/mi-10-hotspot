@@ -8,7 +8,6 @@
 *.mbn
 mi10-backup/
 backup/
-firmware/blobs/
 
 # bring-up reports may contain device details
 mi10-diag*.txt
@@ -20,3 +19,9 @@ __pycache__/
 
 # CI downloads
 /dl/
+
+# the phone's modem/Wi-Fi firmware (tools/pull-firmware.sh) may be committed:
+# this repository is private. Never commit the NV partitions (mdm1m9kefs*,
+# IMEI and calibration) or full backups.
+!firmware/blobs/
+!firmware/blobs/**

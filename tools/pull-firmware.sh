@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Copy the phone's modem and Wi-Fi firmware to this PC, for local use (for
-# example a mainline port). The files are Qualcomm/Xiaomi proprietary: they
-# stay in firmware/blobs/, which git ignores. Never commit or publish them.
+# Copy the phone's modem and Wi-Fi firmware into firmware/blobs/ (for
+# example for a mainline port). The files are Qualcomm/Xiaomi proprietary:
+# commit them only while this repository is private.
 #
 #   tools/pull-firmware.sh [host]     (default root@192.168.77.1)
 #
@@ -27,4 +27,4 @@ ssh "$HOST" 'grep -q " /vendor/firmware_mnt " /proc/mounts || { . /lib/mi10/func
 
 (cd "$OUT" && find image -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
 echo "copied $(wc -l < "$OUT/SHA256SUMS") files to $OUT ($(du -sh "$OUT" | cut -f1))"
-git -C "$ROOT" check-ignore -q "$OUT/SHA256SUMS" && echo "(ignored by git, as it should be)"
+echo "to keep them in the (private) repo: git add firmware/blobs && git commit -m 'Phone firmware'"

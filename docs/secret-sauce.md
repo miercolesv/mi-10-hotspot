@@ -221,7 +221,7 @@ What the modem actually requests. These were seen on every run; the files come f
 
 - In a run where no QMI request could reach the modem (before the `qrtr-ns` fix), the same requests still came, so TFTP doesn't depend on the operating mode.
 - Only one of the two `tqftpserv` instances logged requests. By process start order that was most likely the version 3 one; the logs don't say directly.
-- The files are proprietary and aren't in this repo. Copy them from your own phone with `tools/pull-firmware.sh`; they stay in the git-ignored `firmware/blobs/`.
+- The files are proprietary. Copy them from the phone with `tools/pull-firmware.sh` into `firmware/blobs/`, which may be committed while the repository is private.
 
 ---
 
