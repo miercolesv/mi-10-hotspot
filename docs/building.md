@@ -15,6 +15,8 @@ tools/build.sh <boot.img>
 3. Stages `openwrt/files` and builds the root filesystem.
 4. Packs it as the ramdisk of the stock boot image, keeping the kernel and command line and patching the DTB.
 
+`tools/pull-firmware.sh` copies the phone's modem and Wi-Fi firmware (including the `modem_pr` carrier configs) to `firmware/blobs/` for local work such as a mainline port. Git ignores that folder, and the files are proprietary: don't publish them.
+
 `tools/phone-mode.sh` switches an installed phone between hotspot mode and plain LineageOS (see the user guide).
 
 `<boot.img>` is the stock LineageOS boot image. Either:

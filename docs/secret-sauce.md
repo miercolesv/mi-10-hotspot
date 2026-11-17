@@ -208,6 +208,21 @@ The modem fetches carrier configs (`modem_pr/mcfg/...`, `modem_pr/so/...`) over 
 - Run it twice, published as service versions 1 and 3 (`tqftpserv -v 1`, `tqftpserv -v 3`).
 - Write requests (`/readwrite/...`) are refused, which is harmless.
 
+What the modem actually requests. These were seen on every run; the files come from the phone's `modem` partition, with `/readonly/firmware/` = `<mount>/`:
+
+| When | Request | Result |
+|---|---|---|
+| ~1 s after boot is confirmed, before any QMI | write `/readwrite/server_check.txt` | accepted (kept in RAM) |
+| same moment, twice | read `/readwrite/ota_firewall/ruleset` | not found, rejected: harmless |
+| ~8–10 s after boot, **with or without DMS online** | read `/readwrite/mcfg.tmp` | not found, rejected |
+| | read `/readonly/firmware/image/modem_pr/so/549_0_0.mbn` | served, 7 times |
+| | write, read, write `/readwrite/mcfg.tmp` | accepted (RAM) |
+| | read `/readonly/firmware/image/modem_pr/mcfg/configs/mcfg_hw/mbn_hw.dig` | served, twice |
+
+- In a run where no QMI request could reach the modem (before the `qrtr-ns` fix), the same requests still came, so TFTP doesn't depend on the operating mode.
+- Only one of the two `tqftpserv` instances logged requests. By process start order that was most likely the version 3 one; the logs don't say directly.
+- The files are proprietary and aren't in this repo. Copy them from your own phone with `tools/pull-firmware.sh`; they stay in the git-ignored `firmware/blobs/`.
+
 ---
 
 ## 4. QMI over QRTR (not QMUX)
